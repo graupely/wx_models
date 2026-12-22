@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wx-models"
 version = "0.1.0"
-description = "Precipitation type diagnostics for weather models, verified against ASOS"
+description = "Download, plot and view precipitation from weather models and observations"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -29,6 +29,9 @@ wx-models = "wx_models.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+wx_models = ["viewer.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -6,11 +6,13 @@ import io
 import time
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import requests
 
-from wx_models.ptype.categories import decode_metar
+from wx_models.categories import decode_metar
+from wx_models.files import existing, save
 
 IEM_URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
 CONUS_STATES = [
@@ -49,9 +51,16 @@ def _get(params: dict, retries: int = 3) -> str:
     raise ValueError("retries must be at least 1")
 
 
-def fetch(start: datetime, end: datetime, states: Iterable[str] = CONUS_STATES) -> pd.DataFrame:
-    """Fetch all reports between two UTC times. A failed state raises an error."""
-    tables = []
+def _path(data: Path, valid: datetime) -> Path:
+    return data / f"asos_{valid:%Y%m%d_%H}z.csv"
+
+
+def download(valid: datetime, data: Path, states: Iterable[str] = CONUS_STATES) -> Path:
+    """Save all reports near one valid time. A failed state raises an error."""
+    path = _path(data, valid)
+    if path.exists():
+        return path
+    lines = []
     for state in states:
         params = {
             "network": f"{state}_ASOS",
@@ -61,7 +70,7 @@ def fetch(start: datetime, end: datetime, states: Iterable[str] = CONUS_STATES) 
             "tz": "UTC",
             "missing": "M",
         }
-        for suffix, when in (("1", start), ("2", end)):
+        for suffix, when in (("1", valid - WINDOW), ("2", valid + WINDOW)):
             params |= {
                 f"year{suffix}": when.year,
                 f"month{suffix}": when.month,
@@ -69,14 +78,19 @@ def fetch(start: datetime, end: datetime, states: Iterable[str] = CONUS_STATES) 
                 f"hour{suffix}": when.hour,
                 f"minute{suffix}": when.minute,
             }
-        tables.append(parse_reports(_get(params)))
-    return pd.concat(tables, ignore_index=True)
+        text = _get(params)
+        parse_reports(text)  # raises if the site sent an error page
+        header, *rows = text.strip().splitlines()
+        lines += rows if lines else [header, *rows]
+    return save(path, ("\n".join(lines) + "\n").encode())
 
 
-def nearest_reports(
-    reports: pd.DataFrame, valid: datetime, window: timedelta = WINDOW
-) -> pd.DataFrame:
-    """Return each station's report closest to *valid*, within the window."""
+def read(valid: datetime, data: Path) -> pd.DataFrame:
+    """Return each station's report closest to the valid time."""
+    return nearest_reports(parse_reports(existing(_path(data, valid)).read_text()), valid)
+
+
+def nearest_reports(reports: pd.DataFrame, valid: datetime) -> pd.DataFrame:
     offset = (reports["valid"] - valid).abs()
-    order = offset[offset <= window].sort_values(kind="stable").index
+    order = offset[offset <= WINDOW].sort_values(kind="stable").index
     return reports.loc[order].drop_duplicates("station").reset_index(drop=True)

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from wx_models.ptype.categories import CATEGORIES, decode_metar, dominant
+from wx_models.categories import CATEGORIES, decode_metar, dominant
 
 
 @pytest.mark.parametrize(

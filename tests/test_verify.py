@@ -1,9 +1,8 @@
 import numpy as np
 import pandas as pd
 
-from wx_models.ptype.categories import CATEGORIES
-from wx_models.verify.match import GridMatcher
-from wx_models.verify.scores import verify_grid
+from wx_models.categories import CATEGORIES
+from wx_models.verify import GridMatcher, verify_grid
 
 
 def test_matcher_uses_true_distance():

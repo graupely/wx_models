@@ -1,16 +1,14 @@
-"""Command line: verify HRRR precipitation type against ASOS for one valid time."""
+"""Download, plot and view precipitation from HRRR, MRMS and ASOS."""
 
 from __future__ import annotations
 
 import argparse
+import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import pandas as pd
-
-from wx_models.io import asos, hrrr
-from wx_models.verify.match import GridMatcher
-from wx_models.verify.scores import verify_grid
+PRODUCTS = ("ptype", "accum")
+FORECAST_HOURS = (1, 3, 6, 12, 24, 48)
 
 
 def parse_time(text: str) -> datetime:
@@ -20,49 +18,64 @@ def parse_time(text: str) -> datetime:
         raise argparse.ArgumentTypeError(f"{text!r} is not in the form YYYY-MM-DDTHH") from None
 
 
-def run(valid: datetime, forecast_hours: list[int], output: Path, cache: Path) -> pd.DataFrame:
-    """Write one map per forecast hour and one CSV of scores, and return the scores."""
-    from wx_models.plot.maps import plot_ptype
+def download(args: argparse.Namespace) -> None:
+    from wx_models import asos, hrrr, mrms
 
-    reports = asos.fetch(valid - asos.WINDOW, valid + asos.WINDOW)
-    stations = asos.nearest_reports(reports, valid)
-    output.mkdir(parents=True, exist_ok=True)
+    for valid in args.valid:
+        if "accum" in args.product:
+            for fxx in args.fxx:
+                print(mrms.download_accum(valid, fxx, args.data))
+                print(hrrr.download_accum(valid, fxx, args.data))
+        if "ptype" in args.product:
+            for fxx in args.fxx:
+                print(hrrr.download_ptype(valid, fxx, args.data))
+            print(asos.download(valid, args.data))
 
-    tables = []
-    matcher = None
-    for fxx in forecast_hours:
-        start = valid - timedelta(hours=fxx)
-        grid = hrrr.load_ptype(start, fxx, cache)
-        if matcher is None:
-            matcher = GridMatcher(grid.lats, grid.lons)
-        scores = verify_grid(grid.flags, matcher, stations)
-        plot_ptype(
-            grid,
-            stations,
-            scores,
-            f"HRRR F{fxx:02d} and ASOS precipitation type\n"
-            f"Run {start:%Y-%m-%d %H} UTC, valid {valid:%Y-%m-%d %H} UTC",
-            output / f"ptype_{valid:%Y%m%d_%H}z_f{fxx:02d}.png",
-        )
-        scores.insert(0, "fxx", fxx)
-        scores.insert(0, "valid", valid.isoformat())
-        tables.append(scores)
 
-    result = pd.concat(tables, ignore_index=True)
-    result.to_csv(output / f"ptype_scores_{valid:%Y%m%d_%H}z.csv", index=False)
-    return result
+def plot(args: argparse.Namespace) -> None:
+    from wx_models.plot import plot_accum, plot_ptype
+
+    makers = {"ptype": plot_ptype, "accum": plot_accum}
+    for valid in args.valid:
+        for fxx in args.fxx:
+            for product in args.product:
+                for path in makers[product](valid, fxx, args.data, args.output):
+                    print(path)
+
+
+def view(args: argparse.Namespace) -> None:
+    from wx_models.view import build_page
+
+    page = build_page(args.output).resolve()
+    print(page)
+    webbrowser.open(page.as_uri())
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="wx-models", description=__doc__)
+    commands = parser.add_subparsers(required=True)
+
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    times = argparse.ArgumentParser(add_help=False)
+    times.add_argument("--valid", type=parse_time, nargs="+", default=[now - timedelta(hours=1)],
+                       metavar="YYYY-MM-DDTHH", help="valid times in UTC (default: latest)")
+    times.add_argument("--fxx", type=int, nargs="+", default=[1, 6], choices=FORECAST_HOURS,
+                       help="forecast hours, also the accumulation period (default: 1 6)")
+    times.add_argument("--product", nargs="+", default=PRODUCTS, choices=PRODUCTS,
+                       help="default: both")
+    times.add_argument("--data", type=Path, default=Path("data"))
+    output = argparse.ArgumentParser(add_help=False)
+    output.add_argument("--output", type=Path, default=Path("output"))
+
+    commands.add_parser("download", parents=[times], help="save the data").set_defaults(
+        command=download)
+    commands.add_parser("plot", parents=[times, output], help="make maps").set_defaults(
+        command=plot)
+    commands.add_parser("view", parents=[output], help="browse the maps").set_defaults(
+        command=view)
+    return parser
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="wx-models", description=__doc__)
-    parser.add_argument("--valid", type=parse_time, metavar="YYYY-MM-DDTHH",
-                        help="valid time in UTC (default: the last full hour, minus one hour)")
-    parser.add_argument("--fxx", type=int, nargs="+", default=[1, 3, 6, 12],
-                        help="forecast hours (default: 1 3 6 12)")
-    parser.add_argument("--output", type=Path, default=Path("output"))
-    parser.add_argument("--cache", type=Path, default=Path("cache"))
-    args = parser.parse_args(argv)
-
-    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    valid = args.valid or now - timedelta(hours=1)
-    print(run(valid, args.fxx, args.output, args.cache).to_string(index=False))
+    args = build_parser().parse_args(argv)
+    args.command(args)

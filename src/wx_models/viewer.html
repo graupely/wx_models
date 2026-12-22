@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Precipitation plots</title>
+<style>
+  body { margin: 0; font: 15px system-ui, sans-serif; background: #fff; color: #222; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center;
+           padding: 10px 16px; border-bottom: 1px solid #ccc; }
+  select { font: inherit; padding: 4px; }
+  img { display: block; max-width: 100%; max-height: calc(100vh - 70px); margin: 8px auto; }
+  p { text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <label>Plot <select id="product"></select></label>
+  <label>Valid time <select id="valid"></select></label>
+  <label>Forecast hour <select id="fxx"></select></label>
+  <span>Left and right arrows change the valid time. Up and down change the forecast hour.</span>
+</header>
+<img id="image" alt="">
+<p id="missing" hidden>There is no plot for this combination.</p>
+<script>
+const plots = __PLOTS__;
+const names = { ptype: "Precipitation type", accum: "Accumulation" };
+const labels = {
+  product: v => names[v],
+  valid: v => `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)} ${v.slice(9)} UTC`,
+  fxx: v => `F${String(v).padStart(2, "0")}`,
+};
+const el = id => document.getElementById(id);
+
+for (const key of Object.keys(labels)) {
+  const values = [...new Set(plots.map(p => p[key]))];
+  values.sort((a, b) => (a > b) - (a < b));
+  for (const v of values) el(key).add(new Option(labels[key](v), v));
+  el(key).addEventListener("change", show);
+}
+el("valid").selectedIndex = el("valid").length - 1;
+
+function show() {
+  const plot = plots.find(p => Object.keys(labels).every(k => String(p[k]) === el(k).value));
+  el("image").hidden = !plot;
+  el("missing").hidden = Boolean(plot);
+  if (plot) { el("image").src = plot.file; el("image").alt = plot.file; }
+}
+
+const steps = { ArrowLeft: ["valid", -1], ArrowRight: ["valid", 1],
+                ArrowUp: ["fxx", 1], ArrowDown: ["fxx", -1] };
+document.addEventListener("keydown", event => {
+  if (!steps[event.key]) return;
+  event.preventDefault();
+  const [key, step] = steps[event.key];
+  const list = el(key);
+  list.selectedIndex = Math.min(Math.max(list.selectedIndex + step, 0), list.length - 1);
+  show();
+});
+show();
+</script>
+</body>
+</html>
