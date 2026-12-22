@@ -1,0 +1,41 @@
+import numpy as np
+import pandas as pd
+
+from wx_models.ptype.categories import CATEGORIES
+from wx_models.verify.match import GridMatcher
+from wx_models.verify.scores import verify_grid
+
+
+def test_matcher_uses_true_distance():
+    # At 60N one degree of longitude is about half as long as one of latitude.
+    index, near = GridMatcher(np.array([60.0, 60.6]), np.array([-99.0, -100.0])).nearest(
+        [60.0], [-100.0], max_km=60
+    )
+    assert index[0] == 0
+    assert near[0]
+
+
+def test_verify_grid():
+    lats, lons = np.array([[40.0, 40.0, 40.0]]), np.array([[-100.0, -99.0, -98.0]])
+    flags = {c: np.zeros((1, 3), dtype=bool) for c in CATEGORIES}
+    flags["Rain"][0] = [True, True, False]
+    flags["Snow"][0] = [True, False, False]
+    stations = pd.DataFrame(
+        {
+            "lat": [40.0, 40.0, 40.0, 40.0, 10.0],
+            "lon": [-100.0, -99.0, -98.0, -99.0, -99.0],
+            "types": [
+                frozenset({"Rain", "Snow"}),
+                frozenset(),
+                frozenset({"Snow"}),
+                frozenset({"Other"}),
+                frozenset({"Rain"}),
+            ],
+        }
+    )
+    scores = verify_grid(flags, GridMatcher(lats, lons), stations).set_index("category")
+    assert scores.loc["Rain", ["tp", "fn", "fp"]].tolist() == [1, 0, 1]
+    assert scores.loc["Rain", "far"] == 0.5
+    assert scores.loc["Snow", ["tp", "fn", "fp"]].tolist() == [1, 1, 0]
+    assert scores.loc["Snow", "pod"] == 0.5
+    assert np.isnan(scores.loc["Ice Pellets", "pod"])
