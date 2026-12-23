@@ -84,3 +84,11 @@ def test_overlays_fit_the_map(ptype_data, write_grib):
         # Nothing over the title or the legend, in the lower left.
         assert not drawn[:60].any()
         assert not drawn[-100:-60, 20:200].any()
+
+
+def test_colorado_map_has_no_national_scores(ptype_data):
+    (ptype_data / "asos_20260228_18z.csv").write_text(HEADER)
+    path = plot_ptype("gfs", VALID, 6, ptype_data, ptype_data / "output", "colorado")
+    assert path.name == "ptype_gfs_20260228_18z_f006_colorado.png"
+    assert imread(path).shape == (780, 1170, 4)
+    assert not path.with_suffix(".csv").exists()

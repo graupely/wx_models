@@ -17,8 +17,10 @@ dependencies = [
   "metpy>=1.6",
   "numpy>=1.26",
   "pandas>=2.1",
+  "pillow>=10",
   "requests>=2.31",
   "scipy>=1.12",
+  "tzdata; sys_platform == 'win32'",
   "xarray>=2024.1",
 ]
 

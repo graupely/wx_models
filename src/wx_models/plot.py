@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -19,12 +20,47 @@ from matplotlib.patches import Patch
 
 from wx_models import asos, models, mrms, wpc
 from wx_models.categories import CATEGORIES, DISPLAY_PRIORITY, dominant
+from wx_models.clock import label
 from wx_models.models import MODELS
 from wx_models.verify import GridMatcher, verify_grid
 
-EXTENT = (-123, -70, 24, 50)
 PLATE = ccrs.PlateCarree()
-PROJECTION = ccrs.LambertConformal(-96, 39)
+
+
+@dataclass(frozen=True)
+class Region:
+    extent: tuple[float, float, float, float]  # west, east, south, north
+    projection: ccrs.Projection
+    pressure_step: int = 4
+    marker_scale: float = 0.5
+    state_width: float = 0.4
+    counties: bool = False
+    cities: tuple[tuple[str, float, float], ...] = ()
+
+
+REGIONS = {
+    "us": Region((-123, -70, 24, 50), ccrs.LambertConformal(-96, 39)),
+    "colorado": Region(
+        (-109.9, -101.2, 36.7, 41.3),
+        ccrs.LambertConformal(-105.55, 39),
+        pressure_step=2,
+        marker_scale=1.3,
+        state_width=1.4,
+        counties=True,
+        cities=(
+            ("Fort Collins", 40.585, -105.084),
+            ("Longmont", 40.167, -105.102),
+            ("Denver", 39.739, -104.990),
+            ("Colorado Springs", 38.834, -104.821),
+            ("Pueblo", 38.254, -104.609),
+            ("Grand Junction", 39.064, -108.551),
+            ("Durango", 37.275, -107.880),
+            ("Alamosa", 37.469, -105.870),
+            ("Steamboat Springs", 40.485, -106.832),
+            ("Lamar", 38.087, -102.620),
+        ),
+    ),
+}
 
 # Category -> (colour, marker, size)
 PTYPE_STYLE = {
@@ -40,41 +76,71 @@ ACCUM_COLORS = [
     "#f0e800", "#e0c800", "#e09600", "#c06400", "#e00000", "#b40000", "#780000", "#e87dfc",
 ]  # fmt: skip
 # Field -> (contour levels, colour, line style, width)
-PRESSURE_LINES = {"pressure": (np.arange(900, 1100, 4), "#555555", "solid", 0.8)}
 FREEZING_LINES = {"2 m": ([0], "#00802b", "solid", 1.4), "850 mb": ([0], "#d0108c", "dashed", 1.4)}
 HALO = [effects.withStroke(linewidth=2.5, foreground="white")]
 
 
-def _map(title: str):
+def _map(title: str, region: Region):
     fig = Figure(figsize=(9, 6), dpi=130, layout="constrained")
     FigureCanvasAgg(fig)
-    ax = fig.add_subplot(projection=PROJECTION)
-    ax.set_extent(EXTENT, crs=PLATE)
+    ax = fig.add_subplot(projection=region.projection)
+    ax.set_extent(region.extent, crs=PLATE)
     # Neutral land and sea, so light blue snow and light amounts stand out.
     ax.add_feature(cfeature.LAND, facecolor="#f7f5f0", zorder=0)
     ax.add_feature(cfeature.OCEAN, facecolor="#e4e4e4", zorder=0)
-    ax.add_feature(cfeature.STATES, linewidth=0.4, edgecolor="#777777", zorder=5)
+    ax.add_feature(cfeature.STATES, linewidth=region.state_width, edgecolor="#777777", zorder=5)
     ax.add_feature(cfeature.BORDERS, linewidth=0.6, edgecolor="#333333", zorder=5)
     ax.add_feature(cfeature.COASTLINE, linewidth=0.6, zorder=5)
+    if region.counties:
+        counties = cfeature.NaturalEarthFeature("cultural", "admin_2_counties", "10m")
+        ax.add_feature(counties, linewidth=0.4, edgecolor="#999999", facecolor="none", zorder=4)
+    for name, lat, lon in region.cities:
+        ax.plot(lon, lat, "s", color="black", markersize=3, transform=PLATE, zorder=9)
+        ax.annotate(name, region.projection.transform_point(lon, lat, PLATE), (4, 3),
+                    textcoords="offset points", fontsize=8, path_effects=HALO, zorder=9)  # fmt: skip
     ax.set_title(title, fontsize=13, fontweight="bold")
     return fig, ax
 
 
-def _save(fig: Figure, output: Path, product: str, source: str, valid: datetime, fxx: int) -> Path:
-    output.mkdir(parents=True, exist_ok=True)
-    path = output / f"{product}_{source}_{valid:%Y%m%d_%H}z_f{fxx:03d}.png"
+def _crop(region: Region, lats: np.ndarray, lons: np.ndarray, *fields: np.ndarray) -> list:
+    """Cut 2-D arrays to the part of the grid that a map shows, and a little more."""
+    west, east, south, north = region.extent
+    inside = (lats > south - 1) & (lats < north + 1) & (lons > west - 1) & (lons < east + 1)
+    window = tuple(
+        slice(line.min(), line.max() + 1)
+        for line in (np.flatnonzero(inside.any(axis=axis)) for axis in (1, 0))
+    )
+    return [array[window] for array in (lats, lons, *fields)]
+
+
+def map_path(
+    output: Path, product: str, source: str, valid: datetime, fxx: int, region: str
+) -> Path:
+    suffix = "" if region == "us" else f"_{region}"
+    return output / f"{product}_{source}_{valid:%Y%m%d_%H}z_f{fxx:03d}{suffix}.png"
+
+
+def _save(fig: Figure, output: Path, *names) -> Path:
+    path = map_path(output, *names)
+    path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path)
     return path
 
 
 def _forecast(model: str, valid: datetime, fxx: int) -> str:
     run = valid - timedelta(hours=fxx)
-    return f"{MODELS[model].name} {fxx}-hour forecast from {run:%b %d %H} UTC"
+    return f"{MODELS[model].name} {fxx}-hour forecast from the {run:%H} UTC {run:%b} {run.day} run"
 
 
-def _draw_stations(ax, stations: pd.DataFrame) -> None:
+def _draw_stations(ax, stations: pd.DataFrame, scale: float) -> None:
     ax.scatter(
-        stations["lon"], stations["lat"], c="#555555", s=3, alpha=0.35, transform=PLATE, zorder=6
+        stations["lon"],
+        stations["lat"],
+        c="#555555",
+        s=6 * scale,
+        alpha=0.35,
+        transform=PLATE,
+        zorder=6,
     )
     for category in reversed(DISPLAY_PRIORITY):
         color, marker, size = PTYPE_STYLE[category]
@@ -85,7 +151,7 @@ def _draw_stations(ax, stations: pd.DataFrame) -> None:
             subset["lat"],
             c=color,
             marker=marker,
-            s=size / 2,
+            s=size * scale,
             edgecolors="k",
             linewidths=0.5,
             transform=PLATE,
@@ -98,7 +164,7 @@ def _save_overlay(fig: Figure, base: Path, name: str, draw: Callable) -> None:
     ax = fig.axes[0]
     fig.set_layout_engine("none")  # keep the map where it is in the image
     fig.patch.set_alpha(0)
-    for other in fig.axes[1:]:
+    for other in (*fig.axes[1:], *fig.legends):
         other.set_visible(False)
     legend = ax.get_legend()
     box = legend.get_window_extent() if legend else None
@@ -115,15 +181,15 @@ def _save_overlay(fig: Figure, base: Path, name: str, draw: Callable) -> None:
 
 
 def _draw_lines(ax, lats, lons, fields: dict[str, np.ndarray], lines: dict) -> None:
-    x, y, _ = np.moveaxis(PROJECTION.transform_points(PLATE, lons, lats), -1, 0)
+    x, y, _ = np.moveaxis(ax.projection.transform_points(PLATE, lons, lats), -1, 0)
     for name, (levels, color, style, width) in lines.items():
         contours = ax.contour(
             x, y, fields[name], levels=levels, colors=color, linestyles=style, linewidths=width
         )
         contours.set_path_effects(HALO)
         if len(levels) > 1:
-            for label in ax.clabel(contours, fmt="%d", fontsize=8):
-                label.set_path_effects(HALO)
+            for text in ax.clabel(contours, fmt="%d", fontsize=8):
+                text.set_path_effects(HALO)
 
 
 def _draw_fronts(ax, analysis: pd.DataFrame, when: datetime) -> None:
@@ -138,7 +204,7 @@ def _draw_fronts(ax, analysis: pd.DataFrame, when: datetime) -> None:
         "TROF": {"color": "#a05000", "linestyle": "dashed", "linewidth": 1.5},
     }
     for row in analysis.itertuples():
-        points = PROJECTION.transform_points(PLATE, *np.array(row.geometry.coords).T)[:, :2]
+        points = ax.projection.transform_points(PLATE, *np.array(row.geometry.coords).T)[:, :2]
         if row.feature in styles:
             ax.plot(*points.T, color="white", linewidth=4, alpha=0.8)
             ax.plot(*points.T, **{"linewidth": 2, **styles[row.feature]})
@@ -151,8 +217,8 @@ def _draw_fronts(ax, analysis: pd.DataFrame, when: datetime) -> None:
             ax.text(x, y, row.feature[0], fontsize=17, va="center", clip_on=True, **text)
             ax.annotate(f"{row.strength:.0f}", (x, y), (0, -10), textcoords="offset points",
                         fontsize=8, va="top", annotation_clip=True, **text)  # fmt: skip
-    ax.set_extent((west, east, south, north), crs=PROJECTION)
-    ax.text(0.99, 0.02, f"Fronts: WPC analysis, {when:%b %d %H} UTC", transform=ax.transAxes,
+    ax.set_extent((west, east, south, north), crs=ax.projection)
+    ax.text(0.99, 0.02, f"Fronts: WPC analysis, {label(when)}", transform=ax.transAxes,
             ha="right", fontsize=9, path_effects=HALO)  # fmt: skip
 
 
@@ -162,21 +228,25 @@ def _save_fronts(fig: Figure, base: Path, valid: datetime, data: Path) -> None:
         _save_overlay(fig, base, "fronts", lambda ax: _draw_fronts(ax, analysis, when))
 
 
-def plot_ptype(model: str, valid: datetime, fxx: int, data: Path, output: Path) -> Path:
+def plot_ptype(
+    model: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
+) -> Path:
     """Map a model's precipitation type.
 
-    If ASOS reports were downloaded, they are drawn on top, and the scores are
-    saved as a CSV next to the map. Pressure, freezing lines and fronts are saved as
+    If ASOS reports were downloaded, they are drawn on top. The scores are for the whole
+    country, so only its maps show them and save them as a CSV. Pressure, freezing lines and fronts are saved as
     separate see-through images, for the viewer to put on top.
     """
     lats, lons, flags = models.read_ptype(model, valid, fxx, data)
+    area = REGIONS[region]
     fig, ax = _map(
-        f"Precipitation type, {valid:%b %d %Y %H} UTC\n{_forecast(model, valid, fxx)}"
+        f"Precipitation type at {label(valid)}\n{_forecast(model, valid, fxx)}", area
     )
+    map_lats, map_lons, types = _crop(area, lats, lons, dominant(flags))
     ax.pcolormesh(
-        lons,
-        lats,
-        np.ma.masked_equal(dominant(flags), 0),
+        map_lons,
+        map_lats,
+        np.ma.masked_equal(types, 0),
         cmap=ListedColormap([PTYPE_STYLE[category][0] for category in CATEGORIES]),
         norm=BoundaryNorm(np.arange(0.5, len(CATEGORIES) + 1), len(CATEGORIES)),
         shading="nearest",
@@ -184,32 +254,46 @@ def plot_ptype(model: str, valid: datetime, fxx: int, data: Path, output: Path) 
         zorder=2,
     )
     labels = {category: category for category in CATEGORIES}
+    title = "Model"
     scores = None
     if asos.available(valid, data):
+        title = "Model (filled) and ASOS (markers)"
         stations = asos.read(valid, data)
-        scores = verify_grid(flags, GridMatcher(lats, lons, MODELS[model].match_km), stations)
-        _draw_stations(ax, stations)
+        _draw_stations(ax, stations, area.marker_scale)
+        if region == "us":
+            scores = verify_grid(flags, GridMatcher(lats, lons, MODELS[model].match_km), stations)
+    if scores is not None:
         for row in scores.itertuples():
             pod, far = (f"{v:.2f}" if np.isfinite(v) else "N/A" for v in (row.pod, row.far))
             labels[row.category] += f": POD {pod}, FAR {far}, n={row.tp + row.fn}"
-    ax.legend(
-        handles=[Patch(color=PTYPE_STYLE[c][0], label=label) for c, label in labels.items()],
-        loc="lower left",
+    # Colorado fills its map, so its legend goes underneath.
+    place = {"loc": "lower left"} if region == "us" else {"loc": "outside lower center", "ncol": 4}
+    (ax if region == "us" else fig).legend(
+        handles=[Patch(color=PTYPE_STYLE[c][0], label=text) for c, text in labels.items()],
+        **place,
         fontsize=9,
-        title="Model" if scores is None else "Model (filled) and ASOS (markers)",
+        title=title,
     ).set_zorder(10)
-    path = _save(fig, output, "ptype", model, valid, fxx)
+    path = _save(fig, output, "ptype", model, valid, fxx, region)
     if scores is not None:
         scores.to_csv(path.with_suffix(".csv"), index=False)
     if models.has_weather(model, valid, fxx, data):
-        weather = models.read_weather(model, valid, fxx, data)
-        for name, lines in (("pressure", PRESSURE_LINES), ("freezing", FREEZING_LINES)):
-            _save_overlay(fig, path, name, lambda ax, lines=lines: _draw_lines(ax, *weather, lines))
+        lats, lons, fields = models.read_weather(model, valid, fxx, data)
+        lats, lons, *values = _crop(area, lats, lons, *fields.values())
+        fields = dict(zip(fields, values))
+        levels = np.arange(900, 1100, area.pressure_step)
+        pressure = {"pressure": (levels, "#555555", "solid", 0.8)}
+        for name, lines in (("pressure", pressure), ("freezing", FREEZING_LINES)):
+            _save_overlay(
+                fig, path, name, lambda ax, lines=lines: _draw_lines(ax, lats, lons, fields, lines)
+            )
     _save_fronts(fig, path, valid, data)
     return path
 
 
-def plot_accum(source: str, valid: datetime, fxx: int, data: Path, output: Path) -> Path:
+def plot_accum(
+    source: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
+) -> Path:
     """Map precipitation over the *fxx* hours before *valid*, from a model or MRMS."""
     if source == "mrms":
         lats, lons, precip = mrms.read_accum(valid, fxx, data)
@@ -217,7 +301,11 @@ def plot_accum(source: str, valid: datetime, fxx: int, data: Path, output: Path)
     else:
         lats, lons, precip = models.read_accum(source, valid, fxx, data)
         subtitle = _forecast(source, valid, fxx)
-    fig, ax = _map(f"{fxx}-hour precipitation to {valid:%b %d %Y %H} UTC\n{subtitle}")
+    area = REGIONS[region]
+    fig, ax = _map(f"{fxx}-hour precipitation to {label(valid)}\n{subtitle}", area)
+    if lats.ndim == 1:
+        lons, lats = np.meshgrid(lons, lats)
+    lats, lons, precip = _crop(area, lats, lons, precip)
     mesh = ax.pcolormesh(
         lons,
         lats,
@@ -238,6 +326,6 @@ def plot_accum(source: str, valid: datetime, fxx: int, data: Path, output: Path)
         label="Precipitation (inches)",
     )
     colorbar.ax.tick_params(labelsize=9)
-    path = _save(fig, output, "accum", source, valid, fxx)
+    path = _save(fig, output, "accum", source, valid, fxx, region)
     _save_fronts(fig, path, valid, data)
     return path

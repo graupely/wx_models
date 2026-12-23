@@ -129,6 +129,15 @@ def view(args: argparse.Namespace) -> bool:
     return True
 
 
+def refresh(args: argparse.Namespace) -> bool:
+    from wx_models.refresh import refresh as update
+    from wx_models.view import build_site
+
+    done = update(args.data, args.output, args.station)
+    print(build_site(args.output, args.site).resolve())
+    return done
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="wx-models", description=__doc__)
     commands = parser.add_subparsers(required=True)
@@ -155,6 +164,15 @@ def build_parser() -> argparse.ArgumentParser:
         command=plot)
     commands.add_parser("view", parents=[output], help="browse the maps").set_defaults(
         command=view)
+    keep = commands.add_parser(
+        "refresh",
+        parents=[output],
+        help="map the last day and the days ahead, chart an airport, and build a web page",
+    )
+    keep.add_argument("--data", type=Path, default=Path("data"))
+    keep.add_argument("--site", type=Path, default=Path("site"))
+    keep.add_argument("--station", default="KLMO", help="airport to chart (default: KLMO)")
+    keep.set_defaults(command=refresh)
     return parser
 
 

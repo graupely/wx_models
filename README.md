@@ -15,6 +15,16 @@ wx-models plot --valid 2026-12-22T12 2026-12-22T18 --fxx 6 12 24 48       # save
 wx-models view                                                            # opens a browser
 ```
 
+To keep a page up to date, run this a few times a day. It maps the last day beside what
+was observed and the next 5 days from the latest runs, for the U.S. and Colorado, and
+charts one airport. Maps that are already finished are kept, and old ones are removed.
+
+```bash
+wx-models refresh --station KLMO   # writes the page and its maps to site/
+```
+
+`site/` is meant for a web server: `python -m http.server -d site`, for example.
+
 In the viewer, step through valid times with the left and right arrow keys, and
 through forecast lengths with up and down. Tap or click a map to enlarge it, and use
 the buttons above the maps to switch fronts, pressure and freezing lines on or off. On the type
@@ -54,6 +64,12 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - Each station uses its report closest to the valid time, within 20 minutes, and the
   nearest grid point, within 5 km for HRRR and 20 km for GFS. The probability of detection (POD) and false alarm
   ratio (FAR) are saved as a CSV next to each type map.
+- **Times** on the maps and the page are Mountain time. Data files, options and the names of
+  model runs use UTC. Forecast maps are for 6 AM to 9 PM Mountain, every 3 hours.
+- **Forecast maps** use the newest run that both models have finished, so their totals start
+  together. HRRR reaches 48 hours.
+- **The airport chart** shows the last day of reports and 2 days of forecasts, at the nearest
+  grid point. A gauge without a heater can miss snow until it melts.
 - **Fronts, highs and lows** are analyzed by NOAA's Weather Prediction Center (WPC) every
   3 hours. They are not the model's. Each map uses the closest analysis and shows its
   time. The National Weather Service's site keeps them for 7 days, so download them by then.
@@ -66,6 +82,8 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - `models.py`, `mrms.py`, `asos.py`, `wpc.py`: download and read each source
 - `categories.py`: precipitation types and METAR decoding
 - `verify.py`: match stations to the grid and score types
+- `station.py`: forecasts and reports at one airport
 - `plot.py`, `view.py`, `viewer.html`: maps, and the page to browse them
+- `refresh.py`, `clock.py`: which maps to keep up to date, and Mountain time
 
 Parts were adapted from [wx_monitor](https://github.com/graupely/wx_monitor) (MIT licence).

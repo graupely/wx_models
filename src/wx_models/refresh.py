@@ -1,0 +1,133 @@
+"""Keep a set of maps up to date: the last day, checked, and the days ahead."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable, Iterable
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from functools import partial
+from pathlib import Path
+
+from wx_models import asos, clock, models, mrms, station, wpc
+from wx_models.files import save
+from wx_models.view import PLOT_NAME
+
+AHEAD_HOURS = 120  # GFS is hourly until then
+HRRR_HOURS = 48
+PAST_LENGTHS = (6, 12, 18, 24, 36, 48, 72, 96, 120, 168, 240)
+# These end between the 6-hourly times, so they are chosen by when they start.
+SHORT_LENGTHS = (1, 3)
+PLOT_WORKERS = 4
+# product, source, valid time, forecast length, region
+Map = tuple[str, str, datetime, int, str]
+
+
+def past_pairs(until: datetime) -> list[tuple[datetime, int]]:
+    """List valid times and forecast lengths for the day before *until*."""
+    last = until.replace(hour=until.hour // 6 * 6, minute=0, second=0, microsecond=0)
+    times = [last - timedelta(hours=hours) for hours in range(24, -1, -6)]
+    pairs = [(valid, fxx) for valid in times for fxx in PAST_LENGTHS]
+    short = [(run + timedelta(hours=fxx), fxx) for run in times for fxx in SHORT_LENGTHS]
+    return pairs + [(valid, fxx) for valid, fxx in short if valid <= until]
+
+
+def ahead_pairs(run: datetime, now: datetime) -> list[tuple[datetime, int]]:
+    """List valid times and forecast lengths for the rest of a run."""
+    end = run + timedelta(hours=AHEAD_HOURS)
+    return [(valid, (valid - run) // timedelta(hours=1)) for valid in clock.map_times(now, end)]
+
+
+def maps_for(pairs: Iterable[tuple[datetime, int]], observed: bool) -> list[Map]:
+    from wx_models.plot import REGIONS
+
+    found = []
+    for valid, fxx in pairs:
+        sources = [name for name, model in models.MODELS.items() if model.has(valid, fxx)]
+        for region in REGIONS:
+            found += [("ptype", source, valid, fxx, region) for source in sources]
+            found += [("accum", source, valid, fxx, region) for source in sources]
+            if observed:
+                found.append(("accum", "mrms", valid, fxx, region))
+    return found
+
+
+def _try(job: Callable[[], object]) -> bool:
+    try:
+        job()
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"Skipped: {error}", file=sys.stderr)
+        return False
+    return True
+
+
+def _finished(output: Path, item: Map) -> bool:
+    """Whether a past map was already made, with its fronts and stations."""
+    from wx_models.plot import map_path
+
+    path, whole = map_path(output, *item), map_path(output, *item[:4], "us")
+    fronts = path.with_name(f"{path.stem}_fronts.png")
+    stations = item[0] == "accum" or whole.with_suffix(".csv").exists()
+    return path.exists() and fronts.exists() and stations
+
+
+def _plot(item: Map, data: Path, output: Path) -> None:
+    from wx_models.plot import plot_accum, plot_ptype
+
+    product, *rest, region = item
+    {"ptype": plot_ptype, "accum": plot_accum}[product](*rest, data, output, region)
+
+
+def refresh(data: Path, output: Path, airport: str, now: datetime | None = None) -> bool:
+    """Download and plot what is missing, and remove maps that are out of date."""
+    now = now or datetime.now(timezone.utc)
+    until = now - timedelta(hours=1, minutes=15)
+    runs = {
+        "hrrr": models.latest_run("hrrr", HRRR_HOURS, now),
+        "gfs": models.latest_run("gfs", AHEAD_HOURS, now),
+    }
+    run = min(runs.values())  # so that both models' totals start together
+    past = maps_for(past_pairs(until), observed=True)
+    ahead = maps_for(ahead_pairs(run, now), observed=False)
+    todo = [item for item in past if not _finished(output, item)]
+    past_times = sorted({valid for _, _, valid, _, _ in todo})
+    todo += ahead
+
+    jobs = {}
+    for product, source, valid, fxx, _ in todo:
+        key = source, valid, fxx
+        if source == "mrms":
+            jobs[("accum", *key)] = partial(mrms.download_accum, valid, fxx, data)
+        elif product == "accum":
+            jobs[("accum", *key)] = partial(models.download_accum, *key, data)
+        else:
+            jobs[("ptype", *key)] = partial(models.download_ptype, *key, data)
+            jobs[("weather", *key)] = partial(models.download_weather, *key, data)
+    with ThreadPoolExecutor(8) as pool:
+        done = list(pool.map(_try, jobs.values()))
+    for valid in past_times:
+        done.append(_try(partial(wpc.download, valid, data)))
+        done.append(_try(partial(asos.download, valid, data)))
+
+    with ProcessPoolExecutor(PLOT_WORKERS) as pool:
+        futures = [pool.submit(_plot, item, data, output) for item in todo]
+        done += [_try(future.result) for future in futures]
+    done.append(_try(partial(station.save_series, airport, runs, now, data, output)))
+
+    _remove_old(output, [*past, *ahead])
+    content = {"made": int(now.timestamp()), "run": f"{run:%Y%m%d_%H}"}
+    save(output / "forecast.json", json.dumps(content).encode())
+    return all(done)
+
+
+def _remove_old(output: Path, wanted: list[Map]) -> None:
+    from wx_models.plot import map_path
+
+    names = {map_path(output, *item).name for item in wanted}
+    for path in output.glob("*.png"):
+        if PLOT_NAME.fullmatch(path.name) and path.name not in names:
+            for old in [path, path.with_suffix(".csv"), *output.glob(f"{path.stem}_*.png")]:
+                # A national map's name is the start of its Colorado map's name.
+                if "colorado" in path.stem or "colorado" not in old.stem:
+                    old.unlink(missing_ok=True)

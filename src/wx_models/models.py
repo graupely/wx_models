@@ -80,6 +80,18 @@ MODELS = {
 }
 
 
+def latest_run(model: str, hours: int, now: datetime) -> datetime:
+    """Return the start of the newest 6-hourly run with a forecast *hours* long."""
+    run = now.replace(hour=now.hour // 6 * 6, minute=0, second=0, microsecond=0)
+    urls = [url for url in (MODELS[model].url, MODELS[model].rate_url) if url]
+    for _ in range(5):
+        indexes = [url.format(run=run, fxx=hours) + ".idx" for url in urls]
+        if all(requests.head(index, timeout=30).ok for index in indexes):
+            return run
+        run -= timedelta(hours=6)
+    raise ValueError(f"No complete {MODELS[model].name} run was found in the last day")
+
+
 def byte_range(index: str, field: str) -> str:
     """Return the HTTP range of a field, such as ``CRAIN:surface:6 hour fcst``.
 
@@ -144,6 +156,25 @@ def download_weather(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     return _download(url, fields, _path(data, model, valid, fxx, "weather"))
 
 
+def _total_field(fxx: int) -> str:
+    """Return the index name of the precipitation over the whole forecast."""
+    period = f"0-{fxx // 24} day" if fxx % 24 == 0 else f"0-{fxx} hour"
+    return f"APCP:surface:{period} acc fcst"
+
+
+def download_point(model: str, valid: datetime, fxx: int, data: Path) -> Path:
+    """Download temperature, wind and precipitation, for charts at one place."""
+    url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
+    names = (
+        "TMP:2 m above ground",
+        "UGRD:10 m above ground",
+        "VGRD:10 m above ground",
+        "GUST:surface",
+    )
+    fields = [f"{name}:{fxx} hour fcst" for name in names] + [_total_field(fxx)]
+    return _download(url, fields, _path(data, model, valid, fxx, "point"))
+
+
 def download_accum(model: str, valid: datetime, fxx: int, data: Path) -> list[Path]:
     """Download what is needed for the precipitation over the whole forecast."""
     run = valid - timedelta(hours=fxx)
@@ -157,10 +188,9 @@ def download_accum(model: str, valid: datetime, fxx: int, data: Path) -> list[Pa
             )
             for start, end in rate_blocks(fxx)
         ]
-    period = f"0-{fxx // 24} day" if fxx % 24 == 0 else f"0-{fxx} hour"
     url = MODELS[model].url.format(run=run, fxx=fxx)
     path = _path(data, model, valid, fxx, "accum")
-    return [_download(url, [f"APCP:surface:{period} acc fcst"], path)]
+    return [_download(url, [_total_field(fxx)], path)]
 
 
 def _read(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:

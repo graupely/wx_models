@@ -30,6 +30,7 @@ RECENT_DAYS = 29
 MAX_REPORTS = 400
 STATIONS_PER_REQUEST = 100
 SECONDS_PER_REQUEST = 0.7
+RECENT_WORKERS = 4
 CONUS_STATES = {
     "AL", "AR", "AZ", "CA", "CO", "CT", "DE", "FL", "GA", "IA", "ID", "IL",
     "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT",
@@ -128,6 +129,28 @@ def _report(station: dict[str, str], when: datetime, text: str) -> list[tuple]:
     return [(station["ICAO"], when.isoformat(), *position, match[0].strip())]
 
 
+def _recent_entries(session: requests.Session, ids: list[str], valid: datetime) -> list[dict]:
+    """Return every report from some stations in the hour around one time."""
+    params = {
+        "ids": ",".join(ids),
+        "format": "json",
+        "hours": 1,
+        "date": f"{valid + WINDOW:%Y%m%d_%H%M}",
+    }
+    started = time.monotonic()
+    response = session.get(RECENT_URL, params=params, timeout=60)
+    response.raise_for_status()
+    time.sleep(max(0, RECENT_WORKERS * SECONDS_PER_REQUEST - (time.monotonic() - started)))
+    entries = response.json() if response.content else []
+    if len(entries) >= MAX_REPORTS and len(ids) > 1:
+        # Some were probably left out, so ask again in two halves.
+        half = len(ids) // 2
+        return _recent_entries(session, ids[:half], valid) + _recent_entries(
+            session, ids[half:], valid
+        )
+    return entries
+
+
 def recent_reports(
     session: requests.Session, stations: list[dict[str, str]], valid: datetime
 ) -> list[tuple]:
@@ -137,28 +160,14 @@ def recent_reports(
     batches = [
         ids[i : i + STATIONS_PER_REQUEST] for i in range(0, len(ids), STATIONS_PER_REQUEST)
     ]
+    with ThreadPoolExecutor(RECENT_WORKERS) as pool:
+        results = pool.map(lambda batch: _recent_entries(session, batch, valid), batches)
+        entries = [entry for result in results for entry in result]
     reports = []
-    while batches:
-        batch = batches.pop()
-        params = {
-            "ids": ",".join(batch),
-            "format": "json",
-            "hours": 1,
-            "date": f"{valid + WINDOW:%Y%m%d_%H%M}",
-        }
-        response = session.get(RECENT_URL, params=params, timeout=60)
-        response.raise_for_status()
-        time.sleep(SECONDS_PER_REQUEST)
-        entries = response.json() if response.content else []
-        if len(entries) >= MAX_REPORTS and len(batch) > 1:
-            # Some were probably left out, so ask again in two halves.
-            half = len(batch) // 2
-            batches += [batch[:half], batch[half:]]
-            continue
-        for entry in entries:
-            when = datetime.fromtimestamp(entry["obsTime"], timezone.utc)
-            if abs(when - valid) <= WINDOW:
-                reports += _report(by_id[entry["icaoId"]], when, entry["rawOb"])
+    for entry in entries:
+        when = datetime.fromtimestamp(entry["obsTime"], timezone.utc)
+        if abs(when - valid) <= WINDOW:
+            reports += _report(by_id[entry["icaoId"]], when, entry["rawOb"])
     return reports
 
 

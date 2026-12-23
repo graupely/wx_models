@@ -1,0 +1,89 @@
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from wx_models import refresh as module
+from wx_models.plot import map_path
+
+NOW = datetime(2026, 12, 23, 20, tzinfo=timezone.utc)
+RUN = NOW.replace(hour=12)
+
+
+def test_past_pairs_cover_one_day():
+    pairs = module.past_pairs(NOW)
+    assert (NOW.replace(hour=18), 6) in pairs
+    assert (NOW.replace(day=22, hour=18), 240) in pairs
+    assert (NOW.replace(hour=19), 1) in pairs  # from the 18 UTC run
+    assert (NOW.replace(hour=21), 3) not in pairs  # still ahead
+    assert min(valid for valid, _ in pairs) == NOW.replace(day=22, hour=18)
+
+
+def test_ahead_pairs_use_one_run():
+    pairs = module.ahead_pairs(RUN, NOW)
+    assert pairs[0] == (NOW.replace(hour=22), 10)
+    assert all(valid - timedelta(hours=fxx) == RUN for valid, fxx in pairs)
+    assert pairs[-1][1] <= module.AHEAD_HOURS
+
+
+@pytest.fixture
+def no_downloads(monkeypatch):
+    """Leave out everything but the bookkeeping."""
+    monkeypatch.setattr(module.models, "latest_run", lambda model, hours, now: RUN)
+    for name in ("download_accum", "download_ptype", "download_weather"):
+        monkeypatch.setattr(module.models, name, lambda *args: None)
+    monkeypatch.setattr(module.mrms, "download_accum", lambda *args: None)
+    monkeypatch.setattr(module.wpc, "download", lambda *args: None)
+    monkeypatch.setattr(module.asos, "download", lambda *args: None)
+    monkeypatch.setattr(module.station, "save_series", lambda *args: None)
+    plotted = []
+
+    class Pool:
+        def __init__(self, workers):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def submit(self, plot, item, data, output):
+            plotted.append(item)
+            path = map_path(output, *item)
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+            path.with_name(f"{path.stem}_fronts.png").touch()
+            path.with_suffix(".csv").touch()
+            return type("Done", (), {"result": staticmethod(lambda: None)})
+
+    monkeypatch.setattr(module, "ProcessPoolExecutor", Pool)
+    return plotted
+
+
+def test_refresh_keeps_finished_maps_and_removes_old_ones(tmp_path, no_downloads):
+    assert module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
+    first = list(no_downloads)
+    assert ("ptype", "hrrr", NOW.replace(hour=18), 6, "colorado") in first
+    old = map_path(tmp_path / "output", "accum", "gfs", NOW.replace(day=22, hour=18), 6, "us")
+    colorado = old.with_name(f"{old.stem}_colorado.png")
+    assert old.exists() and colorado.exists()
+
+    no_downloads.clear()
+    assert module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW + timedelta(hours=6))
+    again = [item for item in no_downloads if item in first]
+    # Forecasts still ahead are made again. Past maps are not.
+    assert again and all(valid > NOW for _, _, valid, _, _ in again)
+    for path in (old, colorado, old.with_name(f"{old.stem}_fronts.png")):
+        assert not path.exists()
+    assert json.loads((tmp_path / "output" / "forecast.json").read_text())["run"] == "20261223_12"
+
+
+def test_one_failure_does_not_stop_the_rest(tmp_path, no_downloads, monkeypatch, capsys):
+    def fail(*args):
+        raise ValueError("no reports")
+
+    monkeypatch.setattr(module.asos, "download", fail)
+    assert not module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
+    assert no_downloads
+    assert "Skipped: no reports" in capsys.readouterr().err
