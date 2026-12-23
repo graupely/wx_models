@@ -112,6 +112,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
 <section id="airport" hidden>
   <h1 id="airport-name"></h1>
   <p id="latest"></p>
+  <p id="runs"></p>
   <div id="legend"></div>
   <div id="reading" aria-live="polite"></div>
   <div id="charts"></div>
@@ -383,6 +384,9 @@ function drawAirport() {
   const observed = airport.series.observed, last = observed.at(-1);
   el("airport-name").textContent = `${airport.name.split("/")[0]} airport (${airport.station})`;
   el("latest").textContent = last ? `${degrees(last)}, wind ${wind(last)}${last.wind >= 1 ? " mph" : ""}. Reported ${dayMinute(last.ms)}.` : "There are no recent reports.";
+  const runs = key => airport.runs[key].map(run => String(new Date(run * 1000).getUTCHours()).padStart(2, "0")).join(" and ")
+    + (airport.runs[key].length > 1 ? " UTC runs" : " UTC run");
+  el("runs").textContent = `Updated ${dayMinute(now)}. HRRR is from the ${runs("hrrr")}, GFS from the ${runs("gfs")}.`;
   const total = key => inRange(key).filter(row => row.ms > now).reduce((sum, row) => sum + row.precip, 0);
   el("legend").replaceChildren(...Object.keys(lines).map(key => {
     const span = make("span", key === "observed" ? "Observed" : `${lines[key]}: ${inches(total(key))} over 2 days`);

@@ -52,21 +52,34 @@ def test_forecast_reads_the_nearest_point(tmp_path, write_grib):
         fields["2t"][1, 2] = 273.15
         fields["tp"][1, 2] = total
         write_grib(tmp_path / f"gfs_point_20261223_12z_f00{fxx}.grib2", fields, lats, lons)
-    rows = station.forecast("gfs", run, 2, 40.1, -104.9, tmp_path)
+    rows = station.forecast("gfs", run, 1, 2, 40.1, -104.9, tmp_path)
     assert [row["temp"] for row in rows] == [32, 32]
     assert [row["precip"] for row in rows] == [pytest.approx(0.1), pytest.approx(0.2)]
     assert (rows[0]["wind"], rows[0]["gust"], rows[0]["dir"]) == (22.4, 33.6, 180)
+    # Starting later still gives the precipitation of one hour, not of the run so far.
+    assert station.forecast("gfs", run, 2, 2, 40.1, -104.9, tmp_path) == rows[1:]
 
 
 def test_series_covers_two_days_ahead(tmp_path, requests_mock, monkeypatch):
     requests_mock.get(station.INFO_URL, json=[{"lat": 40.2, "lon": -105.2, "site": "Longmont"}])
     requests_mock.get(station.METAR_URL, status_code=204)
     asked = []
-    monkeypatch.setattr(station, "forecast", lambda model, run, hours, *_: asked.append(hours))
-    runs = {"hrrr": NOW - timedelta(hours=1), "gfs": NOW - timedelta(hours=7)}
+
+    def forecast(model, run, first, last, *_):
+        asked.append((model, first, last))
+        last = min(last, 18) if run == NOW - timedelta(hours=1) else last
+        times = [run + timedelta(hours=fxx) for fxx in range(first, last + 1)]
+        return [{"time": int(when.timestamp())} for when in times]
+
+    monkeypatch.setattr(station, "forecast", forecast)
+    long = NOW - timedelta(hours=7)
+    runs = {"hrrr": [NOW - timedelta(hours=1), long], "gfs": [long]}
     path = station.save_series("KLMO", runs, NOW, tmp_path, tmp_path)
-    assert asked == [49, 55]
-    assert json.loads(path.read_text())["series"]["observed"] == []
+    assert asked == [("hrrr", 1, 49), ("hrrr", 25, 55), ("gfs", 1, 55)]
+    series = json.loads(path.read_text())["series"]
+    assert series["observed"] == []
+    times = [row["time"] for row in series["hrrr"]]
+    assert times == list(range(times[0], times[0] + 49 * 3600, 3600))  # no gap, no repeat
 
 
 def test_unknown_station(tmp_path, requests_mock):
@@ -82,3 +95,11 @@ def test_latest_run_waits_for_every_file(requests_mock):
         requests_mock.head(gfs.url.format(run=run, fxx=120) + ".idx", status_code=200)
         requests_mock.head(gfs.rate_url.format(run=run, fxx=120) + ".idx", status_code=ready)
     assert models.latest_run("gfs", 120, now).hour == 12
+
+
+def test_hrrr_runs_are_joined_only_when_they_differ(monkeypatch):
+    newest = {1: NOW, 6: NOW.replace(hour=12)}
+    monkeypatch.setattr(models, "latest_run", lambda model, hours, now, every=6: newest[every])
+    assert station.latest_runs(NOW) == {"hrrr": [NOW, newest[6]], "gfs": [newest[6]]}
+    newest[1] = newest[6]
+    assert station.latest_runs(NOW)["hrrr"] == [newest[6]]

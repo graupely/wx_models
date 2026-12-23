@@ -83,11 +83,10 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     """Download and plot what is missing, and remove maps that are out of date."""
     now = now or datetime.now(timezone.utc)
     until = now - timedelta(hours=1, minutes=15)
-    runs = {
-        "hrrr": models.latest_run("hrrr", HRRR_HOURS, now),
-        "gfs": models.latest_run("gfs", AHEAD_HOURS, now),
-    }
-    run = min(runs.values())  # so that both models' totals start together
+    # The older of the two, so that both models' totals start together.
+    run = min(
+        models.latest_run("hrrr", HRRR_HOURS, now), models.latest_run("gfs", AHEAD_HOURS, now)
+    )
     past = maps_for(past_pairs(until), observed=True)
     ahead = maps_for(ahead_pairs(run, now), observed=False)
     todo = [item for item in past if not _finished(output, item)]
@@ -113,12 +112,20 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     with ProcessPoolExecutor(PLOT_WORKERS) as pool:
         futures = [pool.submit(_plot, item, data, output) for item in todo]
         done += [_try(future.result) for future in futures]
-    done.append(_try(partial(station.save_series, airport, runs, now, data, output)))
+    done.append(refresh_chart(data, output, airport, now))
 
     _remove_old(output, [*past, *ahead])
     content = {"made": int(now.timestamp()), "run": f"{run:%Y%m%d_%H}"}
     save(output / "forecast.json", json.dumps(content).encode())
     return all(done)
+
+
+def refresh_chart(data: Path, output: Path, airport: str, now: datetime | None = None) -> bool:
+    """Update the airport's reports and forecasts. If that fails, the old ones are kept."""
+    now = now or datetime.now(timezone.utc)
+    return _try(
+        lambda: station.save_series(airport, station.latest_runs(now), now, data, output)
+    )
 
 
 def _remove_old(output: Path, wanted: list[Map]) -> None:

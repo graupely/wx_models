@@ -21,6 +21,7 @@ charts one airport. Maps that are already finished are kept, and old ones are re
 
 ```bash
 wx-models refresh --station KLMO   # writes the page and its maps to site/
+wx-models refresh --chart          # only updates the airport's chart
 ```
 
 `site/` is meant for a web server: `python -m http.server -d site`, for example.

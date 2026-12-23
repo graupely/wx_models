@@ -80,16 +80,19 @@ MODELS = {
 }
 
 
-def latest_run(model: str, hours: int, now: datetime) -> datetime:
-    """Return the start of the newest 6-hourly run with a forecast *hours* long."""
-    run = now.replace(hour=now.hour // 6 * 6, minute=0, second=0, microsecond=0)
+def latest_run(model: str, hours: int, now: datetime, every: int = 6) -> datetime:
+    """Return the start of the newest run with a forecast *hours* long.
+
+    Only runs that start at a multiple of *every* hours UTC are looked for.
+    """
+    run = now.replace(hour=now.hour // every * every, minute=0, second=0, microsecond=0)
     urls = [url for url in (MODELS[model].url, MODELS[model].rate_url) if url]
     for _ in range(5):
         indexes = [url.format(run=run, fxx=hours) + ".idx" for url in urls]
         if all(requests.head(index, timeout=30).ok for index in indexes):
             return run
-        run -= timedelta(hours=6)
-    raise ValueError(f"No complete {MODELS[model].name} run was found in the last day")
+        run -= timedelta(hours=every)
+    raise ValueError(f"No complete {MODELS[model].name} run was found among the last 5")
 
 
 def byte_range(index: str, field: str) -> str:

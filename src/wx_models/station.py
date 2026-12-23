@@ -89,12 +89,13 @@ def values_at(path: Path, lat: float, lon: float, places: dict[str, int]) -> dic
 
 
 def forecast(
-    model: str, run: datetime, hours: int, lat: float, lon: float, data: Path
+    model: str, run: datetime, first: int, last: int, lat: float, lon: float, data: Path
 ) -> list[dict]:
-    """Return a model's hourly forecast at the grid point nearest to a place."""
+    """Return a run's forecasts from *first* to *last* hours at the point nearest to a place."""
     lengths = [
         fxx
-        for fxx in range(1, hours + 1)
+        # Totals count from the start of the run, so each hour needs the one before it.
+        for fxx in range(max(1, first - 1), last + 1)
         if models.MODELS[model].has(run + timedelta(hours=fxx), fxx)
     ]
     with ThreadPoolExecutor(8) as pool:
@@ -123,26 +124,43 @@ def forecast(
             )
         )
         before = total
-    return rows
+    return [row for fxx, row in zip(lengths, rows) if fxx >= first]
+
+
+def latest_runs(now: datetime) -> dict[str, list[datetime]]:
+    """Return the runs to chart for each model, newest first.
+
+    HRRR starts every hour, but only its 6-hourly runs reach two days ahead.
+    """
+    newest = models.latest_run("hrrr", models.MODELS["hrrr"].max_fxx, now, every=1)
+    long = models.latest_run("hrrr", models.MODELS["hrrr"].long_max_fxx, now)
+    gfs = models.latest_run("gfs", models.MODELS["gfs"].hourly_to, now)
+    return {"hrrr": [newest, long] if newest > long else [long], "gfs": [gfs]}
 
 
 def save_series(
-    station: str, runs: dict[str, datetime], now: datetime, data: Path, output: Path
+    station: str, runs: dict[str, list[datetime]], now: datetime, data: Path, output: Path
 ) -> Path:
-    """Save the last day of observations and two days of forecasts for the viewer to chart."""
+    """Save the last day of observations and two days of forecasts for the viewer to chart.
+
+    Where a model's first run ends, its next run carries on.
+    """
     found = _get(INFO_URL, ids=station)
     if not found:
         raise ValueError(f"The Aviation Weather Center does not know the station {station}")
     lat, lon = found[0]["lat"], found[0]["lon"]
     series = {"observed": observations(station)}
-    for model, run in runs.items():
-        hours = math.ceil((now - run) / timedelta(hours=1)) + AHEAD_HOURS
-        series[model] = forecast(model, run, hours, lat, lon, data)
+    for model, starts in runs.items():
+        rows = series[model] = []
+        for run in starts:
+            first = (rows[-1]["time"] - int(run.timestamp())) // 3600 + 1 if rows else 1
+            last = math.ceil((now - run) / timedelta(hours=1)) + AHEAD_HOURS
+            rows += forecast(model, run, first, last, lat, lon, data)
     content = {
         "station": station,
         "name": found[0]["site"],
         "now": int(now.timestamp()),
-        "runs": {model: int(run.timestamp()) for model, run in runs.items()},
+        "runs": {model: [int(run.timestamp()) for run in starts] for model, starts in runs.items()},
         "series": series,
     }
     return save(output / f"series_{station}.json", json.dumps(content).encode())

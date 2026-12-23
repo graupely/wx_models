@@ -131,9 +131,10 @@ def view(args: argparse.Namespace) -> bool:
 
 def refresh(args: argparse.Namespace) -> bool:
     from wx_models.refresh import refresh as update
+    from wx_models.refresh import refresh_chart
     from wx_models.view import build_site
 
-    done = update(args.data, args.output, args.station)
+    done = (refresh_chart if args.chart else update)(args.data, args.output, args.station)
     print(build_site(args.output, args.site).resolve())
     return done
 
@@ -172,6 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
     keep.add_argument("--data", type=Path, default=Path("data"))
     keep.add_argument("--site", type=Path, default=Path("site"))
     keep.add_argument("--station", default="KLMO", help="airport to chart (default: KLMO)")
+    keep.add_argument("--chart", action="store_true", help="only update the airport's chart")
     keep.set_defaults(command=refresh)
     return parser
 

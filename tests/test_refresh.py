@@ -29,7 +29,7 @@ def test_ahead_pairs_use_one_run():
 @pytest.fixture
 def no_downloads(monkeypatch):
     """Leave out everything but the bookkeeping."""
-    monkeypatch.setattr(module.models, "latest_run", lambda model, hours, now: RUN)
+    monkeypatch.setattr(module.models, "latest_run", lambda model, hours, now, every=6: RUN)
     for name in ("download_accum", "download_ptype", "download_weather"):
         monkeypatch.setattr(module.models, name, lambda *args: None)
     monkeypatch.setattr(module.mrms, "download_accum", lambda *args: None)
@@ -87,3 +87,13 @@ def test_one_failure_does_not_stop_the_rest(tmp_path, no_downloads, monkeypatch,
     assert not module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
     assert no_downloads
     assert "Skipped: no reports" in capsys.readouterr().err
+
+
+def test_chart_failure_keeps_the_old_chart(tmp_path, no_downloads, monkeypatch, capsys):
+    def fail(*args):
+        raise ValueError("no reports")
+
+    monkeypatch.setattr(module.station, "save_series", fail)
+    assert not module.refresh_chart(tmp_path, tmp_path, "KLMO", NOW)
+    assert "Skipped: no reports" in capsys.readouterr().err
+    assert not no_downloads  # maps are left alone
