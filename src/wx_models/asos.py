@@ -144,7 +144,7 @@ def recent_reports(
             "ids": ",".join(batch),
             "format": "json",
             "hours": 1,
-            "date": f"{valid + WINDOW:%Y%m%d_%H%M%S}Z",
+            "date": f"{valid + WINDOW:%Y%m%d_%H%M}",
         }
         response = session.get(RECENT_URL, params=params, timeout=60)
         response.raise_for_status()

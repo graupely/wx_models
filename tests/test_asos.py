@@ -119,7 +119,7 @@ def recent(monkeypatch, requests_mock):
     monkeypatch.setattr(asos, "SECONDS_PER_REQUEST", 0)
 
     def answer(request, context):
-        assert request.qs["date"] == ["20260228_182000z"]
+        assert request.qs["date"] == ["20260228_1820"]
         entries = [
             {
                 "icaoId": station.upper(),
