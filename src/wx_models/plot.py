@@ -104,8 +104,15 @@ def _map(title: str, region: Region):
 
 def _crop(region: Region, lats: np.ndarray, lons: np.ndarray, *fields: np.ndarray) -> list:
     """Cut 2-D arrays to the part of the grid that a map shows, and a little more."""
+    # The corners of a wide map reach well outside its longitudes and latitudes.
+    margin = 1 if region.counties else 20
     west, east, south, north = region.extent
-    inside = (lats > south - 1) & (lats < north + 1) & (lons > west - 1) & (lons < east + 1)
+    inside = (
+        (lats > south - margin)
+        & (lats < north + margin)
+        & (lons > west - margin)
+        & (lons < east + margin)
+    )
     window = tuple(
         slice(line.min(), line.max() + 1)
         for line in (np.flatnonzero(inside.any(axis=axis)) for axis in (1, 0))

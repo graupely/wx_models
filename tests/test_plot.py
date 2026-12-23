@@ -92,3 +92,16 @@ def test_colorado_map_has_no_national_scores(ptype_data):
     assert path.name == "ptype_gfs_20260228_18z_f006_colorado.png"
     assert imread(path).shape == (780, 1170, 4)
     assert not path.with_suffix(".csv").exists()
+
+
+@pytest.mark.parametrize("region", ["us", "colorado"])
+def test_data_fills_the_map(region, tmp_path, write_grib):
+    lats, lons = np.arange(60.0, 14, -1), np.arange(215.0, 316)
+    rate = np.full((len(lats), len(lons)), 1.2 * 25.4 / 6 / 3600)  # 1.2 inches in all
+    write_grib(tmp_path / "gfs_rate_20260228_12z_f006.grib2", {"prate": rate}, lats, lons)
+    pixels = imread(plot_accum("gfs", VALID, 6, tmp_path, tmp_path / "output", region))
+    green = np.isclose(pixels[..., :3], [0, 160 / 255, 0], atol=0.01).all(axis=-1)
+    rows, columns = np.flatnonzero(green[:640].any(axis=1)), np.flatnonzero(green[:640].any(axis=0))
+    inside = green[rows[0] + 2 : rows[-1] - 2, columns[0] + 2 : columns[-1] - 2]
+    corners = [inside[i, j] for i in (0, -1) for j in (0, -1)]
+    assert all(corners)
