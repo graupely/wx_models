@@ -10,6 +10,7 @@ def utc(*parts):
 def test_label_uses_mountain_time_and_date():
     assert clock.label(utc(2026, 12, 23, 0)) == "5 PM MST Tue Dec 22"
     assert clock.label(utc(2026, 7, 1, 18)) == "12 PM MDT Wed Jul 1"
+    assert clock.label(utc(2026, 12, 23, 18), minutes=True) == "11:00 AM MST Wed Dec 23"
 
 
 def test_map_times_follow_the_local_day():
