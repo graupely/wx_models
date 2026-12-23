@@ -14,7 +14,8 @@ from wx_models.clock import MOUNTAIN
 
 OVERLAYS = ("pressure", "freezing", "fronts")
 PLOT_NAME = re.compile(r"(ptype|accum)_([a-z]+)_(\d{8}_\d{2})z_f(\d+)(?:_(colorado))?\.png")
-LONG = 48  # hours. Longer forecasts are looked at less, so they are bundled apart.
+# Past maps are bundled by forecast length in hours, so a phone loads about 1 MB at a time.
+LENGTHS = {"short": 12, "medium": 48, "long": 1000}
 
 
 def _read_json(path: Path) -> dict | None:
@@ -69,7 +70,8 @@ def _bundle_name(plot: dict, run: str | None) -> str:
     kind = f"{plot['region']}_{plot['product']}"
     if f"{valid - timedelta(hours=plot['fxx']):%Y%m%d_%H}" == run:
         return f"ahead_{kind}_{valid.astimezone(MOUNTAIN):%Y%m%d}"
-    return f"past_{kind}_{plot['valid']}" + ("_long" if plot["fxx"] > LONG else "")
+    length = next(name for name, most in LENGTHS.items() if plot["fxx"] <= most)
+    return f"past_{kind}_{plot['valid']}_{length}"
 
 
 def build_site(output: Path, site: Path) -> Path:

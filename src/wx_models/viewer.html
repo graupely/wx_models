@@ -337,7 +337,7 @@ function show() {
   el("maps").replaceChildren(...shown.map(key => {
     const found = find(key, valid, fxx);
     return found ? drawMap(key, found)
-      : make("p", `There is no ${names.source[key]} map for this time. Its forecasts do not reach this far.`);
+      : make("p", `There is no ${names.source[key]} map for this time. Its forecasts stop before then, or the run was not ready yet.`);
   }));
   for (const [key, left] of scrolled) if (el(`map-${key}`)) el(`map-${key}`).scrollLeft = left;
   // Fetch the maps for the times on either side, so stepping feels immediate.
