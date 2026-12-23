@@ -100,7 +100,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <p id="key-stations">Stations: ● rain, ★ snow, ◆ freezing rain, ▲ ice pellets. Where many are close
     together, only some are drawn. The scores use all of them. POD is the share of reports the model caught, FAR is the share of its forecasts with no matching report,
     and n is the number of reports. They are for the whole country.</p>
-    <p id="key-dry">Dry stations: the small grey dots reported none of these types.</p>
+    <p id="key-dry">Dry: small grey dots mark stations that reported none of these types.</p>
     <p id="key-clouds">Clouds: a GOES satellite's infrared view at the end of the period, so rain that fell hours
     before may be where the clouds have left. The lighter a cloud, the colder and higher its top. High clouds can show
     several miles from where they are, as the satellite sees the U.S. at an angle.</p>
@@ -135,7 +135,7 @@ const names = {
   place: { us: "U.S.", colorado: "Colorado" },
   product: { accum: "Total", ptype: "Type" },
   source: { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" },
-  overlays: { clouds: "Clouds", dry: "Dry stations", pressure: "Pressure", freezing: "Freezing", fronts: "Fronts" },
+  overlays: { clouds: "Clouds", dry: "Dry", pressure: "Pressure", freezing: "Freezing", fronts: "Fronts" },
 };
 const el = id => document.getElementById(id);
 const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
