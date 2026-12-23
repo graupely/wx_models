@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -20,6 +21,7 @@ PAST_LENGTHS = (6, 12, 18, 24, 36, 48, 72, 96, 120, 168, 240)
 # These end between the 6-hourly times, so they are chosen by when they start.
 SHORT_LENGTHS = (1, 3)
 PLOT_WORKERS = 4
+DOWNLOAD_NAME = re.compile(r"(hrrr|gfs|mrms)_[a-z]+_\d{8}_|(asos|wpc)_\d{8}_")
 # product, source, valid time, forecast length, region
 Map = tuple[str, str, datetime, int, str]
 
@@ -127,6 +129,20 @@ def refresh_chart(data: Path, output: Path, airport: str, now: datetime | None =
     return _try(
         lambda: station.save_series(airport, station.latest_runs(now), now, data, output)
     )
+
+
+def remove_downloads(data: Path, days: int, now: datetime | None = None) -> int:
+    """Delete this package's downloads that were saved more than *days* ago, and count them."""
+    now = now or datetime.now(timezone.utc)
+    old = [
+        path
+        for path in data.glob("*")
+        if DOWNLOAD_NAME.match(path.name)
+        and path.stat().st_mtime < (now - timedelta(days=days)).timestamp()
+    ]
+    for path in old:
+        path.unlink()
+    return len(old)
 
 
 def _remove_old(output: Path, wanted: list[Map]) -> None:

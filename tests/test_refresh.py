@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -109,3 +110,16 @@ def test_a_past_map_that_lacks_something_is_made_again(missing, tmp_path, no_dow
     path.with_name(path.stem + missing).unlink()
     module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
     assert item in no_downloads
+
+
+def test_only_old_downloads_are_deleted(tmp_path):
+    old = (NOW - timedelta(days=2)).timestamp()
+    names = ["hrrr_point_20261221_12z_f001.grib2", "wpc_20261221_12z.txt", "asos_20261221_12z.csv"]
+    for name in [*names, "my_notes.csv"]:
+        (tmp_path / name).touch()
+        os.utime(tmp_path / name, (old, old))
+    new = tmp_path / "mrms_accum_20261223_18z_06h.grib2"
+    new.touch()
+    os.utime(new, (NOW.timestamp(), NOW.timestamp()))
+    assert module.remove_downloads(tmp_path, 1, NOW) == 3
+    assert {path.name for path in tmp_path.iterdir()} == {"my_notes.csv", new.name}

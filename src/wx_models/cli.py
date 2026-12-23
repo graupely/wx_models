@@ -24,9 +24,9 @@ def parse_time(text: str) -> datetime:
         raise argparse.ArgumentTypeError(f"{text!r} is not in the form YYYY-MM-DDTHH") from None
 
 
-def parse_hours(text: str) -> int:
+def parse_count(text: str) -> int:
     if not text.isdecimal() or int(text) == 0:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of hours above 0")
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number above 0")
     return int(text)
 
 
@@ -131,11 +131,13 @@ def view(args: argparse.Namespace) -> bool:
 
 def refresh(args: argparse.Namespace) -> bool:
     from wx_models.refresh import refresh as update
-    from wx_models.refresh import refresh_chart
+    from wx_models.refresh import refresh_chart, remove_downloads
     from wx_models.view import build_site
 
     done = (refresh_chart if args.chart else update)(args.data, args.output, args.station)
-    print(build_site(args.output, args.site).resolve())
+    print(build_site(args.output, args.site, args.task).resolve())
+    if args.keep_days is not None:
+        print(f"Deleted {remove_downloads(args.data, args.keep_days)} old downloads")
     return done
 
 
@@ -149,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="valid times in UTC (default: the latest 00, 06, 12 or 18 UTC)")
     start.add_argument("--run", type=parse_time, nargs="+", metavar="YYYY-MM-DDTHH",
                        help="model start times in UTC, instead of valid times")
-    times.add_argument("--fxx", type=parse_hours, nargs="+", default=[6, 12, 24, 48], metavar="HOURS",
+    times.add_argument("--fxx", type=parse_count, nargs="+", default=[6, 12, 24, 48], metavar="HOURS",
                        help="forecast lengths, also the accumulation period (default: 6 12 24 48)")
     times.add_argument("--model", nargs="+", default=list(models.MODELS), choices=models.MODELS,
                        help="default: all")
@@ -174,6 +176,10 @@ def build_parser() -> argparse.ArgumentParser:
     keep.add_argument("--site", type=Path, default=Path("site"))
     keep.add_argument("--station", default="KLMO", help="airport to chart (default: KLMO)")
     keep.add_argument("--chart", action="store_true", help="only update the airport's chart")
+    keep.add_argument("--keep-days", type=parse_count, metavar="DAYS",
+                      help="delete downloads saved longer ago than this (default: keep them all)")
+    keep.add_argument("--task", metavar="ID",
+                      help="scheduled task that a refresh button on the page starts, on claude.ai")
     keep.set_defaults(command=refresh)
     return parser
 

@@ -24,6 +24,8 @@ button { cursor: pointer }
 button[aria-pressed=true] { background: var(--on); color: var(--on-ink) }
 button:disabled { opacity: .35; cursor: default }
 :focus-visible { outline: 3px solid #e4002b; outline-offset: 1px }
+#update { display: flex; align-items: center; gap: 12px; padding: 10px 16px 0; font-size: 14px }
+#update button { flex: none }
 #status { margin: 0; padding: 10px 16px 0; font-size: 14px }
 #switches { padding: 10px 16px 0; display: flex; flex-wrap: wrap; gap: 8px 24px }
 #key { margin: 0; padding: 10px 16px 0; font-size: 14px }
@@ -63,7 +65,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
   header fieldset { width: 100% }
   header select, header fieldset > button:not(.step) { flex: 1; padding: 0 4px }
   #place { width: calc(56% - 6px) } #product { width: 44% }
-  #status, #key { padding: 8px 12px 0 }
+  #status, #key, #update { padding: 8px 12px 0 }
   #switches { padding: 8px 12px 0; gap: 6px }
   #switches fieldset { width: 100% }
   #switches button { flex: 1; padding: 0 6px }
@@ -89,6 +91,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <button class="step" id="fxx-next" aria-label="Longer forecast">&#8250;</button>
   </fieldset>
 </header>
+<div id="update" hidden><button id="refresh">Get latest data</button><span id="asked" role="status"></span></div>
 <p id="status"></p>
 <section id="browse">
   <div id="switches">
@@ -126,6 +129,7 @@ const plots = __PLOTS__;
 const bundles = __BUNDLES__;
 const forecast = __FORECAST__;
 const airport = __SERIES__;
+const task = __TASK__;
 const names = {
   view: { ahead: "Forecast", past: "Last day", airport: airport ? airport.name.split("/")[0] : "" },
   place: { us: "U.S.", colorado: "Colorado" },
@@ -154,6 +158,16 @@ const views = Object.keys(names.view).filter(key =>
   key === "airport" ? airport : plots.some(p => p.view === key));
 const drawn = new Set(["fronts"]), hidden = new Set(), large = new Set();
 const state = { view: views[0], place: "us", product: "accum" };
+// A new version reloads the page, so remember what was being looked at.
+const memory = {
+  get: key => { try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; } },
+  set: (key, value) => { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* not allowed */ } },
+};
+const before = memory.get("shown");
+for (const group of ["view", "place", "product"]) {
+  const known = group === "view" ? views : plots.map(p => p[group === "place" ? "region" : group]);
+  if (known.includes(before?.[group])) state[group] = before[group];
+}
 
 // The maps that the buttons at the top leave to choose from.
 const choices = () => plots.filter(p =>
@@ -312,6 +326,7 @@ function show() {
   el("view").hidden = views.length < 2;
   el("airport").hidden = !atAirport;
   el("fxx-row").hidden = state.view !== "past";
+  memory.set("shown", { ...state, valid: el("valid").value, fxx: el("fxx").value, at: Date.now() });
   if (atAirport) { drawAirport(); return; }
 
   el("status").textContent = describe();
@@ -464,8 +479,67 @@ function drawAirport() {
 }
 addEventListener("resize", () => { if (state.view === "airport") drawAirport(); });
 
-if (state.view !== "airport") listTimes(openingTime());
+if (state.view !== "airport") {
+  listTimes(openingTime());
+  // Go back to the same map if the page was reloaded a moment ago.
+  if (before && Date.now() - before.at < 15 * 60e3 && before.view === state.view) {
+    if ([...el("fxx").options].some(option => option.value === before.fxx)) el("fxx").value = before.fxx;
+    listTimes(before.valid ? time(before.valid) : openingTime());
+  }
+}
 show();
+
+// On claude.ai, the button starts a scheduled task that updates this page. The page then reloads.
+const SERVER = "Claude Code Remote", WAIT = 10 * 60e3;
+const updated = Math.max(forecast ? made : 0, airport ? airport.now * 1000 : 0);
+const clock = format({ hour: "numeric", minute: "2-digit" });
+let timer;
+function waiting() {
+  clearTimeout(timer);
+  const asked = memory.get("asked");
+  el("refresh").disabled = false;
+  if (!asked) return;
+  if (updated > asked) {
+    memory.set("asked", null);
+    el("asked").textContent = `Updated at ${clock(updated)}.`;
+  } else if (Date.now() - asked < WAIT) {
+    el("refresh").disabled = true;
+    el("asked").textContent = `Asked at ${clock(asked)}. This page reloads when the data is in, usually within a few minutes.`;
+    timer = setTimeout(waiting, 15e3);
+  } else {
+    el("asked").textContent = `Nothing new has come in since you asked at ${clock(asked)}. You can try again.`;
+  }
+}
+const problems = {
+  server_not_connected: `${SERVER} is not connected, so the page can't ask for data. Check Settings, then Connectors, on claude.ai.`,
+  needs_reauth: `${SERVER} needs to be reconnected. Check Settings, then Connectors, on claude.ai.`,
+  selection_required: `Choose which ${SERVER} connector to use, then try again.`,
+  not_in_manifest: "This page is not allowed to start a refresh.",
+  consent_required: "The refresh was not allowed. Press again to be asked again.",
+  approval_required: "The refresh was not approved. Press again to be asked again.",
+  cancelled: "The refresh was not approved. Press again to be asked again.",
+  blocked_by_policy: "Starting a refresh is not available from this page.",
+  tool_error: "The refresh could not be started. The scheduled task may have been removed.",
+};
+if (task) globalThis.claude?.use?.("mcp").then(mcp => {
+  if (!mcp) return;
+  el("update").hidden = false;
+  waiting();
+  el("refresh").addEventListener("click", async () => {
+    el("refresh").disabled = true;
+    el("asked").textContent = "Asking…";
+    const asked = Date.now();
+    try {
+      await mcp.callTool(SERVER, "fire_trigger", { trigger_id: task });
+      memory.set("asked", asked);
+      waiting();
+    } catch (error) {
+      el("refresh").disabled = false;
+      // The task may have started even though no answer came, so don't ask again by itself.
+      el("asked").textContent = problems[error?.code] ?? "No answer came. If the page does not reload in a few minutes, try again.";
+    }
+  });
+});
 }
 </script>
 </body>

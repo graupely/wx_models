@@ -28,7 +28,7 @@ def test_run_gives_a_valid_time_for_each_length():
 def test_forecast_length_must_be_positive(hours, capsys):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["plot", f"--fxx={hours}"])
-    assert "whole number of hours" in capsys.readouterr().err
+    assert "whole number above 0" in capsys.readouterr().err
 
 
 def test_observations_are_not_expected_for_the_future():
