@@ -1,4 +1,4 @@
-"""Download, plot and view precipitation from HRRR, GFS, MRMS and ASOS."""
+"""Download, plot and view precipitation from HRRR, GFS, MRMS and ASOS, with WPC fronts."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from wx_models import asos, models, mrms
+from wx_models import asos, models, mrms, wpc
 
 PRODUCTS = ("ptype", "accum")
 MAX_WORKERS = 4
@@ -87,16 +87,21 @@ def download(args: argparse.Namespace) -> bool:
             jobs.append(partial(models.download_accum, *forecast, args.data))
         if "ptype" in args.product:
             jobs.append(partial(models.download_ptype, *forecast, args.data))
+            jobs.append(partial(models.download_weather, *forecast, args.data))
     if "accum" in args.product:
         jobs += [partial(mrms.download_accum, *pair, args.data) for pair in observed(args)]
     failed = [job for job in jobs if not attempt(job)]
 
+    # Maps can do without stations and fronts, so these do not count as failures.
+    past = sorted({valid for valid, _ in observed(args)})
     if "ptype" in args.product:
-        # Maps can do without stations, so this does not count as a failure.
-        for valid in sorted({valid for valid, _ in observed(args)}):
+        for valid in past:
             if not attempt(partial(asos.download, valid, args.data)):
                 print("Maps without ASOS reports will not show stations", file=sys.stderr)
                 break
+    for valid in past:
+        if not attempt(partial(wpc.download, valid, args.data)):
+            print(f"Maps for {valid:%Y-%m-%d %H} UTC will not show fronts", file=sys.stderr)
     return not failed
 
 

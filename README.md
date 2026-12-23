@@ -16,7 +16,8 @@ wx-models view                                                            # open
 ```
 
 In the viewer, step through valid times with the left and right arrow keys, and
-through forecast lengths with up and down. Tap or click a map to enlarge it. On the type
+through forecast lengths with up and down. Tap or click a map to enlarge it, and use
+the buttons above the maps to switch fronts, pressure and freezing lines on or off. On the type
 maps, POD is the share of station reports the model caught, FAR is the share of its
 forecasts with no matching report, and n is the number of reports.
 
@@ -53,11 +54,16 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - Each station uses its report closest to the valid time, within 20 minutes, and the
   nearest grid point, within 5 km for HRRR and 20 km for GFS. The probability of detection (POD) and false alarm
   ratio (FAR) are saved as a CSV next to each type map.
+- **Fronts, highs and lows** are analyzed by NOAA's Weather Prediction Center (WPC) every
+  3 hours. They are not the model's. Each map uses the closest analysis and shows its
+  time. The National Weather Service's site keeps them for 7 days, so download them by then.
+- **Pressure and freezing lines** on the type maps are the model's own, smoothed over about
+  25 km. The 850 mb line is left out where the ground is above that level.
 - Types are the model's own flags at the valid time, not an average over the forecast.
 
 ## Code
 
-- `models.py`, `mrms.py`, `asos.py`: download and read each source
+- `models.py`, `mrms.py`, `asos.py`, `wpc.py`: download and read each source
 - `categories.py`: precipitation types and METAR decoding
 - `verify.py`: match stations to the grid and score types
 - `plot.py`, `view.py`, `viewer.html`: maps, and the page to browse them

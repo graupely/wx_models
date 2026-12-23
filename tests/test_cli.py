@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from wx_models import asos, cli
+from wx_models import asos, cli, wpc
 from wx_models.models import MODELS
 from wx_models.mrms import file_url
 
@@ -44,18 +44,23 @@ def test_download_carries_on_after_a_failure(tmp_path, requests_mock, capsys):
     url = MODELS["gfs"].rate_url.format(run=RUN, fxx=6)
     requests_mock.get(url + ".idx", text="1:0:d=x:PRATE:surface:0-6 hour ave fcst:")
     requests_mock.get(url, content=b"GRIB", status_code=206)
+    requests_mock.get(wpc.LIST_URL, json={"@graph": []})
 
     assert run("download", tmp_path, "--fxx", "6", "--product", "accum") == 1
     assert [path.name for path in tmp_path.iterdir()] == ["gfs_rate_20260228_12z_f006.grib2"]
     assert capsys.readouterr().err.count("Skipped: 404") == 2
 
 
-def test_missing_asos_is_not_a_failure(tmp_path, requests_mock, capsys):
+def test_missing_stations_and_fronts_are_not_failures(tmp_path, requests_mock, capsys):
     requests_mock.get(f"{asos.ARCHIVE_URL}/doc/ghcnh-station-list.csv", status_code=503)
-    (tmp_path / "gfs_ptype_20260228_12z_f006.grib2").touch()
+    requests_mock.get(wpc.LIST_URL, status_code=503)
+    for product in ("ptype", "weather"):
+        (tmp_path / f"gfs_{product}_20260228_12z_f006.grib2").touch()
     options = ("--fxx", "6", "--product", "ptype", "--model", "gfs")
     assert run("download", tmp_path, *options) == 0
-    assert "will not show stations" in capsys.readouterr().err
+    errors = capsys.readouterr().err
+    assert "will not show stations" in errors
+    assert "will not show fronts" in errors
 
 
 def test_plot_says_what_was_not_downloaded(tmp_path, capsys):

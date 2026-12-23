@@ -127,3 +127,28 @@ def test_read_ptype_keeps_each_flag_apart(tmp_path, write_grib):
     assert result["Snow"].tolist() == [[False, True], [False, False]]
     assert result["Freezing Rain"].tolist() == [[False, False], [True, False]]
     assert not result["Ice Pellets"].any()
+
+
+@pytest.mark.parametrize(("model", "pressure"), [("hrrr", "MSLMA"), ("gfs", "PRMSL")])
+def test_download_weather(model, pressure, tmp_path, requests_mock):
+    names = (f"{pressure}:mean sea level", "TMP:2 m above ground", "TMP:850 mb", "PRES:surface")
+    lines = [f"{i}:{i * 4}:d=x:{name}:6 hour fcst:" for i, name in enumerate(names)]
+    url = MODELS[model].url.format(run=RUN, fxx=6)
+    requests_mock.get(url + ".idx", text="\n".join(lines))
+    requests_mock.get(url, content=b"GRIB", status_code=206)
+    path = models.download_weather(model, RUN + timedelta(hours=6), 6, tmp_path)
+    assert path.read_bytes() == b"GRIB" * 4
+    assert models.has_weather(model, RUN + timedelta(hours=6), 6, tmp_path)
+
+
+def test_read_weather_hides_850_mb_underground(monkeypatch, tmp_path):
+    ones = np.ones((40, 40))
+    surface = 100000 * ones
+    surface[:, :20] = 80000
+    fields = {"prmsl": 101200 * ones, "t2m": 273.15 * ones, "t": 283.15 * ones, "sp": surface}
+    monkeypatch.setattr(models, "_read", lambda path: (ones, ones, fields))
+    _, _, weather = models.read_weather("gfs", RUN, 6, tmp_path)
+    assert weather["pressure"] == pytest.approx(1012 * ones)
+    assert weather["2 m"] == pytest.approx(0 * ones, abs=1e-6)
+    assert np.isnan(weather["850 mb"][:, :15]).all()
+    assert weather["850 mb"][:, 25:] == pytest.approx(10)

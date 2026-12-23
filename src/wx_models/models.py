@@ -1,4 +1,4 @@
-"""HRRR and GFS precipitation type flags and accumulated precipitation, from AWS."""
+"""HRRR and GFS precipitation type, accumulation, pressure and temperature, from AWS."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import requests
+from scipy.ndimage import gaussian_filter
 
 from wx_models.categories import FREEZING_RAIN, ICE_PELLETS, RAIN, SNOW
 from wx_models.files import existing, save
@@ -36,6 +37,8 @@ class Model:
     long_max_fxx: int  # longest forecast, from the 00, 06, 12 and 18 UTC runs
     match_km: float  # how far a station may be from its nearest grid point
     hourly_to: int  # after this, output is every 3 hours
+    pressure: str  # GRIB index name of sea level pressure
+    smooth: float  # grid points to smooth lines over, about 25 km
     rate_url: str | None = None  # finer file to add up accumulation from, if any
 
     def has(self, valid: datetime, fxx: int) -> bool:
@@ -56,6 +59,8 @@ MODELS = {
         long_max_fxx=48,
         match_km=5,
         hourly_to=48,
+        pressure="MSLMA",
+        smooth=8,
     ),
     "gfs": Model(
         name="GFS",
@@ -66,6 +71,8 @@ MODELS = {
         long_max_fxx=384,
         match_km=20,
         hourly_to=120,
+        pressure="PRMSL",
+        smooth=1,
         # 13 km. It has average rates, but no totals and no precipitation type.
         rate_url="https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{run:%Y%m%d}/{run:%H}/atmos/"
         "gfs.t{run:%H}z.sfluxgrbf{fxx:03d}.grib2",
@@ -122,6 +129,19 @@ def download_ptype(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
     fields = [f"{name}:surface:{fxx} hour fcst" for name, _ in PTYPE_FIELDS.values()]
     return _download(url, fields, _path(data, model, valid, fxx, "ptype"))
+
+
+def download_weather(model: str, valid: datetime, fxx: int, data: Path) -> Path:
+    """Download sea level pressure, and what the freezing lines need."""
+    url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
+    names = (
+        f"{MODELS[model].pressure}:mean sea level",
+        "TMP:2 m above ground",
+        "TMP:850 mb",
+        "PRES:surface",
+    )
+    fields = [f"{name}:{fxx} hour fcst" for name in names]
+    return _download(url, fields, _path(data, model, valid, fxx, "weather"))
 
 
 def download_accum(model: str, valid: datetime, fxx: int, data: Path) -> list[Path]:
@@ -190,3 +210,31 @@ def read_accum(
         (rate,) = fields.values()  # mm per second
         total = total + rate * (end - start) * 3600
     return lats, lons, total / MM_PER_INCH
+
+
+def has_weather(model: str, valid: datetime, fxx: int, data: Path) -> bool:
+    return _path(data, model, valid, fxx, "weather").exists()
+
+
+def read_weather(
+    model: str, valid: datetime, fxx: int, data: Path
+) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
+    """Return latitudes, longitudes, and smoothed fields for drawing lines.
+
+    They are sea level pressure in millibars, and temperatures at 2 m and 850 mb in
+    Celsius. Where the ground is above the 850 mb level, that temperature is missing.
+    """
+    lats, lons, fields = _read(_path(data, model, valid, fxx, "weather"))
+    pressure = next(fields[name] for name in ("mslma", "prmsl") if name in fields)
+    smooth = {
+        name: gaussian_filter(values, MODELS[model].smooth)
+        for name, values in {
+            "pressure": pressure / 100,
+            "2 m": fields["t2m"] - 273.15,
+            "850 mb": fields["t"] - 273.15,
+            "surface pressure": fields["sp"] / 100,
+        }.items()
+    }
+    underground = smooth.pop("surface pressure") < 850
+    smooth["850 mb"] = np.where(underground, np.nan, smooth["850 mb"])
+    return lats, lons, smooth

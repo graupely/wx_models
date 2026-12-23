@@ -28,7 +28,10 @@ main { display: grid; gap: 12px; padding: 12px 16px;
 .map.large { grid-column: 1 / -1 }
 .map.large button { width: max(100%, 1170px); cursor: zoom-out }
 .map button:focus-visible { outline-offset: -3px }
+#overlays { padding: 10px 16px 0 }
 #key { margin: 0; padding: 10px 16px 0; font-size: 14px }
+.map button { position: relative }
+.map img + img { position: absolute; inset: 0; background: none }
 img { display: block; width: 100%; height: auto; background: #fff }
 main p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
 @media (max-width: 600px) {
@@ -37,6 +40,8 @@ main p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
   header select, #product button, #source button { flex: 1 }
   main { padding: 8px 0 }
   #key { padding: 8px 12px 0 }
+  #overlays { padding: 8px 12px 0 }
+  #overlays button { flex: 1; padding: 0 6px }
   main p { padding: 16px 12px }
 }
 </style>
@@ -56,24 +61,32 @@ main p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
     <button id="fxx-next" aria-label="Longer forecast">&#8250;</button>
   </fieldset>
 </header>
+<fieldset id="overlays" aria-label="Drawn on the maps"></fieldset>
 <p id="key">Tap a map to enlarge it. <span id="stations">Stations, where drawn: ● rain, ★ snow,
-◆ freezing rain, ▲ ice pellets. Small grey dots reported none of these.</span></p>
+◆ freezing rain, ▲ ice pellets. Small grey dots reported none of these.</span>
+<span id="key-pressure">Pressure: the model's sea level pressure every 4 mb.</span>
+<span id="key-freezing">Freezing: the model's 0°C lines, solid green at 2 m and dashed pink at 850 mb, which is
+left out where the ground is higher.</span>
+<span id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
+Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</span></p>
 <main id="maps"></main>
 <script>
 {
 const plots = __PLOTS__;
 const productNames = { accum: "Accumulation", ptype: "Type" };
 const sourceNames = { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" };
+const overlayNames = { pressure: "Pressure", freezing: "Freezing", fronts: "Fronts" };
 const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const el = id => document.getElementById(id);
-const byKey = new Map(plots.map(p => [[p.product, p.source, p.valid, p.fxx].join(), p.file]));
+const byKey = new Map(plots.map(p => [[p.product, p.source, p.valid, p.fxx].join(), p]));
 const products = Object.keys(productNames).filter(k => plots.some(p => p.product === k));
 const sources = Object.keys(sourceNames).filter(k => plots.some(p => p.source === k));
 const hidden = new Set();
 const large = new Set();
+const drawn = new Set(["fronts"]);
 let product = products[0];
 
-const file = (source, valid, fxx) => byKey.get([product, source, valid, fxx].join());
+const plot = (source, valid, fxx) => byKey.get([product, source, valid, fxx].join());
 const inProduct = source => plots.some(p => p.product === product && p.source === source);
 
 // Lengths such as 1 and 3 hours verify at different times from the others, so
@@ -106,6 +119,10 @@ for (const key of sources) addButton("source", key, sourceNames[key], () => {
   hidden.has(key) ? hidden.delete(key) : hidden.add(key);
 });
 
+for (const key of Object.keys(overlayNames)) addButton("overlays", key, overlayNames[key], () => {
+  drawn.has(key) ? drawn.delete(key) : drawn.add(key);
+});
+
 function step(id, by) {
   const next = el(id).selectedIndex + by;
   if (next >= 0 && next < el(id).length) {
@@ -128,15 +145,22 @@ document.addEventListener("keydown", event => {
 });
 
 // Tapping a map enlarges it around the tapped point. It stays enlarged while stepping.
-function drawMap(key, name) {
+function drawMap(key, { file, overlays }) {
   const box = document.createElement("div"), button = document.createElement("button");
   const image = document.createElement("img");
   image.width = 1170; image.height = 780;
   image.alt = `${sourceNames[key]} ${productNames[product].toLowerCase()} map`;
-  image.src = name;
+  image.src = file;
   box.id = `map-${key}`;
   box.className = "map";
   button.append(image);
+  for (const name of Object.keys(overlayNames)) {
+    if (!drawn.has(name) || !overlays[name]) continue;
+    const overlay = document.createElement("img");
+    overlay.alt = "";
+    overlay.src = overlays[name];
+    button.append(overlay);
+  }
   box.append(button);
   const size = () => {
     box.classList.toggle("large", large.has(key));
@@ -170,11 +194,17 @@ function show() {
     el(`${id}-next`).disabled = el(id).selectedIndex === el(id).length - 1;
   }
   const shown = sources.filter(key => inProduct(key) && !hidden.has(key));
+  for (const key of Object.keys(overlayNames)) {
+    const button = el(`overlays-${key}`);
+    button.hidden = !plots.some(p => p.product === product && p.overlays[key]);
+    button.setAttribute("aria-pressed", drawn.has(key));
+    el(`key-${key}`).hidden = button.hidden || !drawn.has(key);
+  }
   el("stations").hidden = product !== "ptype";
   const scrolled = new Map(shown.map(key => [key, el(`map-${key}`)?.scrollLeft ?? 0]));
   el("maps").replaceChildren(...shown.map(key => {
-    const name = file(key, valid, fxx);
-    if (name) return drawMap(key, name);
+    const found = plot(key, valid, fxx);
+    if (found) return drawMap(key, found);
     const note = document.createElement("p");
     note.textContent = `There is no ${sourceNames[key]} map for this time and forecast length.`;
     return note;
@@ -185,9 +215,11 @@ function show() {
     const option = el(id).options[el(id).selectedIndex + by];
     if (!option) continue;
     for (const key of shown) {
-      const name = id === "valid" ? file(key, option.value, fxx)
-        : file(key, nearest(valid, option.value), option.value);
-      if (name) new Image().src = name;
+      const next = id === "valid" ? plot(key, option.value, fxx)
+        : plot(key, nearest(valid, option.value), option.value);
+      if (!next) continue;
+      new Image().src = next.file;
+      for (const name of drawn) if (next.overlays[name]) new Image().src = next.overlays[name];
     }
   }
 }
