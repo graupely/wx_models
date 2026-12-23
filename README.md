@@ -81,6 +81,7 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 ## Code
 
 - `models.py`, `mrms.py`, `asos.py`, `wpc.py`: download and read each source
+- `web.py`, `files.py`: web requests that are tried again, and saving files
 - `categories.py`: precipitation types and METAR decoding
 - `verify.py`: match stations to the grid and score types
 - `station.py`: forecasts and reports at one airport

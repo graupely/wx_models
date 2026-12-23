@@ -16,9 +16,8 @@ from pathlib import Path
 
 import pandas as pd
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
+from wx_models import web
 from wx_models.categories import decode_metar
 from wx_models.files import existing, save
 
@@ -39,7 +38,6 @@ CONUS_STATES = {
 }
 WINDOW = timedelta(minutes=20)
 CHUNK = 64 * 1024
-WORKERS = 32
 HEADER = ["station", "valid", "lat", "lon", "metar"]
 
 _METAR = re.compile(r"\b[A-Z][A-Z0-9]{3} \d{6}Z .*")
@@ -195,7 +193,7 @@ def archive_reports(
     session: requests.Session, stations: list[dict[str, str]], valid: datetime
 ) -> list[tuple]:
     """Return METARs near one time from NOAA's hourly archive."""
-    with ThreadPoolExecutor(WORKERS) as pool:
+    with ThreadPoolExecutor(web.WORKERS) as pool:
         results = list(pool.map(lambda station: _station_reports(session, station, valid), stations))
     # A few files stop early because the station closed. Most do when the time is too recent.
     if results.count(None) > len(results) / 2:
@@ -214,9 +212,7 @@ def download(valid: datetime, data: Path) -> Path:
         return path
     age = datetime.now(timezone.utc) - valid
     fetch = recent_reports if age < timedelta(days=RECENT_DAYS) else archive_reports
-    with requests.Session() as session:
-        retries = Retry(6, backoff_factor=1, status_forcelist=[429, 502, 503, 504])
-        session.mount("https://", HTTPAdapter(max_retries=retries, pool_maxsize=WORKERS))
+    with web.session(tries=6) as session:
         response = session.get(f"{ARCHIVE_URL}/doc/ghcnh-station-list.csv", timeout=60)
         response.raise_for_status()
         reports = fetch(session, parse_stations(response.text), valid)

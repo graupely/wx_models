@@ -63,13 +63,14 @@ def _try(job: Callable[[], object]) -> bool:
 
 
 def _finished(output: Path, item: Map) -> bool:
-    """Whether a past map was already made, with its fronts and stations."""
+    """Whether a past map was already made, with everything that is drawn on it."""
     from wx_models.plot import map_path
 
     path, whole = map_path(output, *item), map_path(output, *item[:4], "us")
     fronts = path.with_name(f"{path.stem}_fronts.png")
     stations = item[0] == "accum" or whole.with_suffix(".csv").exists()
-    return path.exists() and fronts.exists() and stations
+    lines = item[0] == "accum" or path.with_name(f"{path.stem}_pressure.png").exists()
+    return path.exists() and fronts.exists() and stations and lines
 
 
 def _plot(item: Map, data: Path, output: Path) -> None:

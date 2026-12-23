@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
+from requests_mock import ANY
 
 from wx_models import models, station
 
@@ -90,11 +91,13 @@ def test_unknown_station(tmp_path, requests_mock):
 
 def test_latest_run_waits_for_every_file(requests_mock):
     gfs, now = models.MODELS["gfs"], datetime(2026, 12, 23, 20, tzinfo=timezone.utc)
-    for hour, ready in ((18, 404), (12, 200)):
-        run = now.replace(hour=hour)
-        requests_mock.head(gfs.url.format(run=run, fxx=120) + ".idx", status_code=200)
-        requests_mock.head(gfs.rate_url.format(run=run, fxx=120) + ".idx", status_code=ready)
+    requests_mock.head(ANY, status_code=200)
+    # Files can arrive out of order, so one from the middle may be the last.
+    late = gfs.rate_url.format(run=now.replace(hour=18), fxx=77) + ".idx"
+    requests_mock.head(late, status_code=404)
     assert models.latest_run("gfs", 120, now).hour == 12
+    requests_mock.head(late, status_code=200)
+    assert models.latest_run("gfs", 120, now).hour == 18
 
 
 def test_hrrr_runs_are_joined_only_when_they_differ(monkeypatch):

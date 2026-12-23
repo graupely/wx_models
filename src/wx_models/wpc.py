@@ -8,8 +8,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
-import requests
 
+from wx_models import web
 from wx_models.files import existing, save
 
 # Holds the last 7 days of bulletins.
@@ -42,7 +42,7 @@ def _written(bulletin: str) -> datetime:
 
 
 def _get(url: str) -> dict:
-    response = requests.get(url, headers=HEADERS, timeout=60)
+    response = web.get(url, headers=HEADERS, timeout=60)
     response.raise_for_status()
     return response.json()
 

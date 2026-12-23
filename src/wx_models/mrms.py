@@ -7,8 +7,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
-import requests
 
+from wx_models import web
 from wx_models.files import existing, save
 
 BASE_URL = "https://noaa-mrms-pds.s3.amazonaws.com/CONUS"
@@ -43,7 +43,7 @@ def download_accum(valid: datetime, hours: int, data: Path) -> list[Path]:
     for end, length in pieces(valid, hours):
         path = _path(data, end, length)
         if not path.exists():
-            response = requests.get(file_url(end, length), timeout=90)
+            response = web.get(file_url(end, length), timeout=90)
             response.raise_for_status()
             save(path, gzip.decompress(response.content))
         paths.append(path)

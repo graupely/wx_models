@@ -54,6 +54,7 @@ def no_downloads(monkeypatch):
             path.parent.mkdir(exist_ok=True)
             path.touch()
             path.with_name(f"{path.stem}_fronts.png").touch()
+            path.with_name(f"{path.stem}_pressure.png").touch()
             path.with_suffix(".csv").touch()
             return type("Done", (), {"result": staticmethod(lambda: None)})
 
@@ -97,3 +98,14 @@ def test_chart_failure_keeps_the_old_chart(tmp_path, no_downloads, monkeypatch, 
     assert not module.refresh_chart(tmp_path, tmp_path, "KLMO", NOW)
     assert "Skipped: no reports" in capsys.readouterr().err
     assert not no_downloads  # maps are left alone
+
+
+@pytest.mark.parametrize("missing", ["_pressure.png", "_fronts.png", ".csv"])
+def test_a_past_map_that_lacks_something_is_made_again(missing, tmp_path, no_downloads):
+    item = ("ptype", "gfs", NOW.replace(hour=18), 6, "us")
+    module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
+    path = map_path(tmp_path / "output", *item)
+    no_downloads.clear()
+    path.with_name(path.stem + missing).unlink()
+    module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
+    assert item in no_downloads

@@ -10,9 +10,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import eccodes
-import requests
 
-from wx_models import models
+from wx_models import models, web
 from wx_models.files import save
 
 INFO_URL = "https://aviationweather.gov/api/data/stationinfo"
@@ -27,7 +26,7 @@ _HOURLY_PRECIP = re.compile(r" P(\d{4})\b")
 
 
 def _get(url: str, **params) -> list[dict]:
-    response = requests.get(url, params={"format": "json", **params}, timeout=60)
+    response = web.get(url, params={"format": "json", **params}, timeout=60)
     response.raise_for_status()
     return response.json() if response.content else []
 

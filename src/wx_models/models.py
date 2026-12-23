@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
-import requests
 from scipy.ndimage import gaussian_filter
 
+from wx_models import web
 from wx_models.categories import FREEZING_RAIN, ICE_PELLETS, RAIN, SNOW
 from wx_models.files import existing, save
 
 MM_PER_INCH = 25.4
+HOUR = timedelta(hours=1)
 # Global grids are cut to this area: south, north, west, east.
 AREA = (18, 56, -136, -58)
 
@@ -80,17 +82,27 @@ MODELS = {
 }
 
 
+def _there(url: str) -> bool:
+    """Whether a forecast file and its index are ready."""
+    return web.head(url + ".idx", timeout=30).ok
+
+
 def latest_run(model: str, hours: int, now: datetime, every: int = 6) -> datetime:
-    """Return the start of the newest run with a forecast *hours* long.
+    """Return the start of the newest run that has every forecast up to *hours*.
 
     Only runs that start at a multiple of *every* hours UTC are looked for.
     """
     run = now.replace(hour=now.hour // every * every, minute=0, second=0, microsecond=0)
     urls = [url for url in (MODELS[model].url, MODELS[model].rate_url) if url]
     for _ in range(5):
-        indexes = [url.format(run=run, fxx=hours) + ".idx" for url in urls]
-        if all(requests.head(index, timeout=30).ok for index in indexes):
-            return run
+        # Files can arrive out of order, so the last one does not mean that all are there.
+        # It is still looked for first, as it is usually what a new run is missing.
+        lengths = [fxx for fxx in range(hours, 0, -1) if MODELS[model].has(run + fxx * HOUR, fxx)]
+        if all(_there(url.format(run=run, fxx=hours)) for url in urls):
+            files = [url.format(run=run, fxx=fxx) for url in urls for fxx in lengths]
+            with ThreadPoolExecutor(16) as pool:
+                if all(pool.map(_there, files)):
+                    return run
         run -= timedelta(hours=every)
     raise ValueError(f"No complete {MODELS[model].name} run was found among the last 5")
 
@@ -120,11 +132,11 @@ def _download(url: str, fields: Sequence[str], path: Path) -> Path:
     """Save only the named fields, not the whole file. Reuse the file if present."""
     if path.exists():
         return path
-    index = requests.get(url + ".idx", timeout=30)
+    index = web.get(url + ".idx", timeout=30)
     index.raise_for_status()
     messages = []
     for value in [byte_range(index.text, field) for field in fields]:
-        response = requests.get(url, headers={"Range": value}, timeout=60)
+        response = web.get(url, headers={"Range": value}, timeout=60)
         response.raise_for_status()
         if response.status_code != 206:
             raise RuntimeError(f"Server ignored the byte range for {url}")
