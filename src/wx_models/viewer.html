@@ -66,11 +66,23 @@ let product = products[0];
 const file = (source, valid, fxx) => byKey.get([product, source, valid, fxx].join());
 const inProduct = source => plots.some(p => p.product === product && p.source === source);
 
-for (const v of [...new Set(plots.map(p => p.valid))].sort())
-  el("valid").add(new Option(`${months[v.slice(4, 6) - 1]} ${+v.slice(6, 8)}, ${v.slice(9)} UTC`, v));
+// Lengths such as 1 and 3 hours verify at different times from the others, so
+// each length lists its own valid times.
+const validTimes = fxx =>
+  [...new Set(plots.filter(p => p.fxx === +fxx).map(p => p.valid))].sort();
+const time = v => Date.UTC(v.slice(0, 4), v.slice(4, 6) - 1, v.slice(6, 8), v.slice(9));
+const nearest = (valid, fxx) => validTimes(fxx).reduce((a, b) =>
+  Math.abs(time(b) - time(valid)) < Math.abs(time(a) - time(valid)) ? b : a);
+
+function listValidTimes(valid) {
+  el("valid").replaceChildren(...validTimes(el("fxx").value).map(v =>
+    new Option(`${months[v.slice(4, 6) - 1]} ${+v.slice(6, 8)}, ${v.slice(9)} UTC`, v)));
+  el("valid").value = nearest(valid, el("fxx").value);
+}
 for (const v of [...new Set(plots.map(p => p.fxx))].sort((a, b) => a - b))
   el("fxx").add(new Option(`${v}-hour forecast`, v));
-el("valid").selectedIndex = el("valid").length - 1;
+if (plots.some(p => p.fxx === 6)) el("fxx").value = 6;
+listValidTimes(validTimes(el("fxx").value).at(-1));
 
 function addButton(group, id, label, onClick) {
   const button = document.createElement("button");
@@ -86,8 +98,12 @@ for (const key of sources) addButton("source", key, sourceNames[key], () => {
 
 function step(id, by) {
   const next = el(id).selectedIndex + by;
-  if (next >= 0 && next < el(id).length) { el(id).selectedIndex = next; show(); }
+  if (next >= 0 && next < el(id).length) {
+    el(id).selectedIndex = next;
+    el(id).dispatchEvent(new Event("change"));
+  }
 }
+el("fxx").addEventListener("change", () => listValidTimes(el("valid").value));
 for (const id of ["valid", "fxx"]) {
   el(id).addEventListener("change", show);
   el(`${id}-back`).addEventListener("click", () => step(id, -1));
@@ -130,7 +146,8 @@ function show() {
     const option = el(id).options[el(id).selectedIndex + by];
     if (!option) continue;
     for (const key of shown) {
-      const name = id === "valid" ? file(key, option.value, fxx) : file(key, valid, option.value);
+      const name = id === "valid" ? file(key, option.value, fxx)
+        : file(key, nearest(valid, option.value), option.value);
       if (name) new Image().src = name;
     }
   }

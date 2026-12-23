@@ -34,12 +34,14 @@ class Model:
     max_fxx: int
     long_max_fxx: int  # longest forecast, from the 00, 06, 12 and 18 UTC runs
     match_km: float  # how far a station may be from its nearest grid point
+    hourly_to: int  # after this, output is every 3 hours
 
     def has(self, valid: datetime, fxx: int) -> bool:
         """Whether this model makes a forecast of this length for this time."""
         hour = (valid - timedelta(hours=fxx)).hour
         longest = self.long_max_fxx if hour % 6 == 0 else self.max_fxx
-        return hour % self.run_interval == 0 and 1 <= fxx <= longest
+        has_output = fxx <= self.hourly_to or fxx % 3 == 0
+        return hour % self.run_interval == 0 and 1 <= fxx <= longest and has_output
 
 
 MODELS = {
@@ -51,16 +53,17 @@ MODELS = {
         max_fxx=18,
         long_max_fxx=48,
         match_km=5,
+        hourly_to=48,
     ),
-    # GFS has hourly output to 120 hours.
     "gfs": Model(
         name="GFS",
         url="https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{run:%Y%m%d}/{run:%H}/atmos/"
         "gfs.t{run:%H}z.pgrb2.0p25.f{fxx:03d}",
         run_interval=6,
-        max_fxx=120,
-        long_max_fxx=120,
+        max_fxx=384,
+        long_max_fxx=384,
         match_km=20,
+        hourly_to=120,
     ),
 }
 

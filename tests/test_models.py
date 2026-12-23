@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from wx_models.cli import latest_valid
+from wx_models.cli import build_parser, latest_valid, targets
 from wx_models.models import MODELS, byte_range, download_accum, download_ptype
 
 RUN = datetime(2026, 2, 28, 18, tzinfo=timezone.utc)
@@ -66,12 +66,19 @@ def test_download_rejects_whole_file(tmp_path, requests_mock):
         ("gfs", 18, 48, True),
         ("gfs", 19, 6, False),
         ("gfs", 19, 7, True),
+        ("gfs", 18, 240, True),
+        ("gfs", 19, 121, False),
     ],
 )
 def test_which_forecasts_exist(model, hour, fxx, expected):
     assert MODELS[model].has(RUN.replace(hour=hour), fxx) is expected
 
 
-def test_latest_valid_waits_for_mrms():
-    assert latest_valid(RUN + timedelta(minutes=70)) == RUN - timedelta(hours=6)
-    assert latest_valid(RUN + timedelta(minutes=80)) == RUN
+def test_latest_valid():
+    assert latest_valid(RUN - timedelta(minutes=5)) == RUN - timedelta(hours=6)
+    assert latest_valid(RUN + timedelta(minutes=5)) == RUN
+
+
+def test_run_gives_a_valid_time_for_each_length():
+    args = build_parser().parse_args(["plot", "--run", "2026-02-28T18", "--fxx", "1", "3"])
+    assert targets(args) == [(RUN + timedelta(hours=1), 1), (RUN + timedelta(hours=3), 3)]
