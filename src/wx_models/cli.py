@@ -66,7 +66,7 @@ def observed(args: argparse.Namespace) -> list[tuple[datetime, int]]:
 def download(args: argparse.Namespace) -> None:
     for model, valid, fxx in forecasts(args):
         if "accum" in args.product:
-            print(models.download_accum(model, valid, fxx, args.data))
+            print(*models.download_accum(model, valid, fxx, args.data), sep="\n")
         if "ptype" in args.product:
             print(models.download_ptype(model, valid, fxx, args.data))
     if "accum" in args.product:

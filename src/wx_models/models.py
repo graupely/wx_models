@@ -35,6 +35,7 @@ class Model:
     long_max_fxx: int  # longest forecast, from the 00, 06, 12 and 18 UTC runs
     match_km: float  # how far a station may be from its nearest grid point
     hourly_to: int  # after this, output is every 3 hours
+    rate_url: str | None = None  # finer file to add up accumulation from, if any
 
     def has(self, valid: datetime, fxx: int) -> bool:
         """Whether this model makes a forecast of this length for this time."""
@@ -64,6 +65,9 @@ MODELS = {
         long_max_fxx=384,
         match_km=20,
         hourly_to=120,
+        # 13 km. It has average rates, but no totals and no precipitation type.
+        rate_url="https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{run:%Y%m%d}/{run:%H}/atmos/"
+        "gfs.t{run:%H}z.sfluxgrbf{fxx:03d}.grib2",
     ),
 }
 
@@ -89,14 +93,10 @@ def _path(data: Path, model: str, valid: datetime, fxx: int, product: str) -> Pa
     return data / f"{model}_{product}_{run:%Y%m%d_%H}z_f{fxx:03d}.grib2"
 
 
-def _download(
-    model: str, valid: datetime, fxx: int, product: str, fields: Sequence[str], data: Path
-) -> Path:
+def _download(url: str, fields: Sequence[str], path: Path) -> Path:
     """Save only the named fields, not the whole file. Reuse the file if present."""
-    path = _path(data, model, valid, fxx, product)
     if path.exists():
         return path
-    url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
     index = requests.get(url + ".idx", timeout=30)
     index.raise_for_status()
     messages = []
@@ -109,15 +109,37 @@ def _download(
     return save(path, b"".join(messages))
 
 
+def rate_blocks(fxx: int) -> list[tuple[int, int]]:
+    """List the periods that average rates cover, such as 0-6 and 6-9 for 9 hours.
+
+    The averaging starts again every 6 hours. Each block is in the file for its end.
+    """
+    return [(start, min(start + 6, fxx)) for start in range(0, fxx, 6)]
+
+
 def download_ptype(model: str, valid: datetime, fxx: int, data: Path) -> Path:
+    url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
     fields = [f"{name}:surface:{fxx} hour fcst" for name, _ in PTYPE_FIELDS.values()]
-    return _download(model, valid, fxx, "ptype", fields, data)
+    return _download(url, fields, _path(data, model, valid, fxx, "ptype"))
 
 
-def download_accum(model: str, valid: datetime, fxx: int, data: Path) -> Path:
-    """Download the run-total precipitation, which covers *fxx* hours."""
+def download_accum(model: str, valid: datetime, fxx: int, data: Path) -> list[Path]:
+    """Download what is needed for the precipitation over the whole forecast."""
+    run = valid - timedelta(hours=fxx)
+    rate_url = MODELS[model].rate_url
+    if rate_url:
+        return [
+            _download(
+                rate_url.format(run=run, fxx=end),
+                [f"PRATE:surface:{start}-{end} hour ave fcst"],
+                _path(data, model, run + timedelta(hours=end), end, "rate"),
+            )
+            for start, end in rate_blocks(fxx)
+        ]
     period = f"0-{fxx // 24} day" if fxx % 24 == 0 else f"0-{fxx} hour"
-    return _download(model, valid, fxx, "accum", [f"APCP:surface:{period} acc fcst"], data)
+    url = MODELS[model].url.format(run=run, fxx=fxx)
+    path = _path(data, model, valid, fxx, "accum")
+    return [_download(url, [f"APCP:surface:{period} acc fcst"], path)]
 
 
 def _read(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
@@ -152,5 +174,14 @@ def read_accum(
     model: str, valid: datetime, fxx: int, data: Path
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return latitudes, longitudes and precipitation in inches."""
-    lats, lons, fields = _read(_path(data, model, valid, fxx, "accum"))
-    return lats, lons, fields["tp"] / MM_PER_INCH
+    if MODELS[model].rate_url is None:
+        lats, lons, fields = _read(_path(data, model, valid, fxx, "accum"))
+        return lats, lons, fields["tp"] / MM_PER_INCH
+    run = valid - timedelta(hours=fxx)
+    total = 0
+    for start, end in rate_blocks(fxx):
+        path = _path(data, model, run + timedelta(hours=end), end, "rate")
+        lats, lons, fields = _read(path)
+        (rate,) = fields.values()  # mm per second
+        total = total + rate * (end - start) * 3600
+    return lats, lons, total / MM_PER_INCH

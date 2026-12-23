@@ -35,7 +35,8 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 
 - **Accumulation** covers the whole forecast, from the start of the run to the valid
   time, so a 6-hour forecast is a 6-hour total. MRMS covers the same hours, averaged to
-  about 4 km.
+  about 4 km. GFS totals are added up from the average rates in its 13 km surface file.
+  GFS types come from the 0.25 degree file, because the 13 km file has no type flags.
 - **Types** can coincide at a station or grid point. Each type is scored on its own,
   so a rain and snow mix counts towards both. Maps show one type per point, in this
   order: freezing rain, ice pellets, snow, rain.
