@@ -206,7 +206,7 @@ def download(valid: datetime, data: Path) -> Path:
     age = datetime.now(timezone.utc) - valid
     fetch = recent_reports if age < timedelta(days=RECENT_DAYS) else archive_reports
     with requests.Session() as session:
-        retries = Retry(3, backoff_factor=1, status_forcelist=[429, 502, 503, 504])
+        retries = Retry(6, backoff_factor=1, status_forcelist=[429, 502, 503, 504])
         session.mount("https://", HTTPAdapter(max_retries=retries, pool_maxsize=WORKERS))
         response = session.get(f"{ARCHIVE_URL}/doc/ghcnh-station-list.csv", timeout=60)
         response.raise_for_status()
