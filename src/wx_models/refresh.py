@@ -68,9 +68,9 @@ def _finished(output: Path, item: Map) -> bool:
     """Whether a past map was already made, with everything that is drawn on it."""
     from wx_models.plot import map_path
 
-    path, whole = map_path(output, *item), map_path(output, *item[:4], "us")
+    path = map_path(output, *item)
     fronts = path.with_name(f"{path.stem}_fronts.png")
-    stations = item[0] == "accum" or whole.with_suffix(".csv").exists()
+    stations = item[0] == "accum" or path.with_name(f"{path.stem}_dry.png").exists()
     lines = item[0] == "accum" or path.with_name(f"{path.stem}_pressure.png").exists()
     clouds = item[1] != "mrms" or path.with_name(f"{path.stem}_clouds.png").exists()
     return path.exists() and fronts.exists() and stations and lines and clouds

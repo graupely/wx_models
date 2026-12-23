@@ -38,7 +38,7 @@ def test_page_lists_overlays_with_their_map(tmp_path):
     assert text.count('"product":"ptype"') == 1
 
 
-def test_site_bundles_maps_by_day_and_leaves_lines_apart(tmp_path):
+def test_site_bundles_maps_by_day_and_leaves_extras_apart(tmp_path):
     output, site = tmp_path / "output", tmp_path / "site"
     output.mkdir()
     ahead, past = "ptype_gfs_20261224_01z_f013_colorado", "accum_gfs_20261223_00z_f072"
@@ -51,7 +51,7 @@ def test_site_bundles_maps_by_day_and_leaves_lines_apart(tmp_path):
     text = build_site(output, site).read_text()
     assert {path.stem for path in site.glob("*.json")} == {
         "ahead_colorado_ptype_20261223",  # still the 23rd in Colorado
-        "ahead_colorado_ptype_20261223_lines",
+        "ahead_colorado_ptype_20261223_extras",
         "past_us_accum_20261223_00_long",
     }
     assert f'"{past}.png":"past_us_accum_20261223_00_long"' in text

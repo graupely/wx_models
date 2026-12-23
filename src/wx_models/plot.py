@@ -17,6 +17,7 @@ from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.figure import Figure
 from matplotlib.image import imsave
 from matplotlib.patches import Patch
+from scipy.spatial import cKDTree
 
 from wx_models import asos, models, mrms, satellite, wpc
 from wx_models.categories import CATEGORIES, DISPLAY_PRIORITY, dominant
@@ -62,13 +63,16 @@ REGIONS = {
     ),
 }
 
-# Category -> (colour, marker, size)
+# Category -> (colour, marker, size). The colours also differ to people with colour blindness.
 PTYPE_STYLE = {
-    "Rain": ("#1f78b4", "o", 60),
-    "Snow": ("#a6cee3", "*", 110),
-    "Freezing Rain": ("#e31a1c", "D", 65),
-    "Ice Pellets": ("#ff7f00", "^", 65),
+    "Rain": ("#2ca25f", "o", 60),
+    "Snow": ("#2563c9", "*", 110),
+    "Freezing Rain": ("#b2182b", "D", 65),
+    "Ice Pellets": ("#ffb347", "^", 65),
 }
+# Leave out what is closer than this, in points, to the same thing. Maps are 648 points wide.
+STATION_GAP = 9
+CENTER_GAP = 45
 # NWS precipitation scale, inches. The last colour is for amounts above the last level.
 ACCUM_LEVELS = [0.01, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 20]
 ACCUM_COLORS = [
@@ -76,11 +80,13 @@ ACCUM_COLORS = [
     "#f0e800", "#e0c800", "#e09600", "#c06400", "#e00000", "#b40000", "#780000", "#e87dfc",
 ]  # fmt: skip
 # Field -> (contour levels, colour, line style, width)
-FREEZING_LINES = {"2 m": ([0], "#00802b", "solid", 1.4), "850 mb": ([0], "#d0108c", "dashed", 1.4)}
-# Clouds go from faint to white between these temperatures in Celsius, over darker ground.
+FREEZING_LINES = {"2 m": ([0], "#111111", "solid", 1.4), "850 mb": ([0], "#d0108c", "dashed", 1.4)}
+# Clouds go from the ground's shade to grey between these temperatures in Celsius. The grey is
+# darker than the lightest precipitation.
 CLOUD_RANGE = (10, -50)
 CLOUD_STEPS = 14
-GROUND_SHADE = np.array([0.16, 0.19, 0.24, 0.62])  # red, green, blue, opacity
+GROUND_SHADE = np.array([0.16, 0.19, 0.24, 0.70])  # red, green, blue, opacity
+CLOUD_SHADE = np.array([0.68, 0.69, 0.71, 1])
 HALO = [effects.withStroke(linewidth=2.5, foreground="white")]
 
 
@@ -97,13 +103,13 @@ def _map(title: str, region: Region):
     return fig, ax
 
 
-def _draw_places(ax, region: Region) -> None:
-    ax.add_feature(cfeature.STATES, linewidth=region.state_width, edgecolor="#777777", zorder=5)
+def _draw_places(ax, region: Region, states: str = "#777777", counties: str = "#999999") -> None:
+    ax.add_feature(cfeature.STATES, linewidth=region.state_width, edgecolor=states, zorder=5)
     ax.add_feature(cfeature.BORDERS, linewidth=0.6, edgecolor="#333333", zorder=5)
     ax.add_feature(cfeature.COASTLINE, linewidth=0.6, zorder=5)
     if region.counties:
-        counties = cfeature.NaturalEarthFeature("cultural", "admin_2_counties", "10m")
-        ax.add_feature(counties, linewidth=0.4, edgecolor="#999999", facecolor="none", zorder=4)
+        lines = cfeature.NaturalEarthFeature("cultural", "admin_2_counties", "10m")
+        ax.add_feature(lines, linewidth=0.4, edgecolor=counties, facecolor="none", zorder=4)
     for name, lat, lon in region.cities:
         ax.plot(lon, lat, "s", color="black", markersize=3, transform=PLATE, zorder=9)
         ax.annotate(name, region.projection.transform_point(lon, lat, PLATE), (4, 3),
@@ -147,31 +153,45 @@ def _forecast(model: str, valid: datetime, fxx: int) -> str:
     return f"{MODELS[model].name} {fxx}-hour forecast from the {run:%H} UTC {run:%b} {run.day} run"
 
 
+def _spread_out(ax, lons, lats, gap: float) -> np.ndarray:
+    """Return which places to draw, so that none is within *gap* points of an earlier one."""
+    points = ax.projection.transform_points(PLATE, np.asarray(lons), np.asarray(lats))[:, :2]
+    west, east, _, _ = ax.get_extent()
+    width = ax.get_window_extent().width * 72 / ax.figure.dpi
+    near = cKDTree(points).query_ball_point(points, gap * (east - west) / width)
+    keep = np.ones(len(points), dtype=bool)
+    for place, neighbours in enumerate(near):
+        keep[place] = not any(keep[other] for other in neighbours if other < place)
+    return keep
+
+
 def _draw_stations(ax, stations: pd.DataFrame, scale: float) -> None:
-    ax.scatter(
-        stations["lon"],
-        stations["lat"],
-        c="#555555",
-        s=6 * scale,
-        alpha=0.35,
-        transform=PLATE,
-        zorder=6,
-    )
+    """Mark the reported types, with fewer markers where stations with the same type crowd."""
     for category in reversed(DISPLAY_PRIORITY):
         color, marker, size = PTYPE_STYLE[category]
         reported = np.array([category in types for types in stations["types"]], dtype=bool)
         subset = stations[reported]
+        subset = subset[_spread_out(ax, subset["lon"], subset["lat"], STATION_GAP)]
         ax.scatter(
             subset["lon"],
             subset["lat"],
             c=color,
             marker=marker,
             s=size * scale,
-            edgecolors="k",
-            linewidths=0.5,
+            edgecolors="white",
+            linewidths=0.8,
+            path_effects=[effects.withStroke(linewidth=2, foreground="#222222"), effects.Normal()],
             transform=PLATE,
             zorder=8,
         )
+
+
+def _draw_dry_stations(ax, stations: pd.DataFrame, scale: float) -> None:
+    dry = stations[np.array([not types for types in stations["types"]], dtype=bool)]
+    dry = dry[_spread_out(ax, dry["lon"], dry["lat"], STATION_GAP)]
+    extent = ax.get_extent()
+    ax.scatter(dry["lon"], dry["lat"], c="#555555", s=12 * scale, alpha=0.6, transform=PLATE)
+    ax.set_extent(extent, crs=ax.projection)
 
 
 def _save_overlay(fig: Figure, base: Path, name: str, draw: Callable) -> None:
@@ -212,26 +232,35 @@ def _draw_fronts(ax, analysis: pd.DataFrame, when: datetime) -> None:
 
     west, east, south, north = ax.get_extent()
     styles = {
-        "COLD": {"color": "#0000ff", "path_effects": [ColdFront(size=5, spacing=1.5)]},
-        "WARM": {"color": "#e00000", "path_effects": [WarmFront(size=5, spacing=1.5)]},
-        "OCFNT": {"color": "#8000c0", "path_effects": [OccludedFront(size=5, spacing=1.5)]},
-        "STNRY": {"path_effects": [StationaryFront(size=5, spacing=1.5)]},
-        "TROF": {"color": "#a05000", "linestyle": "dashed", "linewidth": 1.5},
+        "COLD": {"color": "#0000ff", "path_effects": [ColdFront(size=3.5, spacing=2)]},
+        "WARM": {"color": "#e00000", "path_effects": [WarmFront(size=3.5, spacing=2)]},
+        "OCFNT": {"color": "#8000c0", "path_effects": [OccludedFront(size=3.5, spacing=2)]},
+        "STNRY": {"path_effects": [StationaryFront(size=3.5, spacing=2)]},
+        "TROF": {"color": "#a05000", "linestyle": "dashed", "linewidth": 1},
     }
-    for row in analysis.itertuples():
+    # Of the highs or lows in a cluster, only the strongest is labelled.
+    centers = []
+    for feature, weakest_last in (("HIGH", False), ("LOW", True)):
+        found = analysis[analysis["feature"] == feature]
+        found = found.sort_values("strength", ascending=weakest_last, kind="stable")
+        if len(found):
+            lons, lats = np.array([point.coords[0] for point in found["geometry"]]).T
+            centers.append(found[_spread_out(ax, lons, lats, CENTER_GAP)])
+    fronts = analysis[analysis["feature"].isin(styles)]
+    for row in pd.concat([fronts, *centers]).itertuples():
         points = ax.projection.transform_points(PLATE, *np.array(row.geometry.coords).T)[:, :2]
         if row.feature in styles:
-            ax.plot(*points.T, color="white", linewidth=4, alpha=0.8)
-            ax.plot(*points.T, **{"linewidth": 2, **styles[row.feature]})
-        elif row.feature in ("HIGH", "LOW"):
+            ax.plot(*points.T, color="white", linewidth=2.5, alpha=0.8)
+            ax.plot(*points.T, **{"linewidth": 1.2, **styles[row.feature]})
+        else:
             x, y = points[0]
             if not (west < x < east and south < y < north):
                 continue
             color = "#0000ff" if row.feature == "HIGH" else "#e00000"
             text = {"color": color, "ha": "center", "fontweight": "bold", "path_effects": HALO}
-            ax.text(x, y, row.feature[0], fontsize=17, va="center", clip_on=True, **text)
-            ax.annotate(f"{row.strength:.0f}", (x, y), (0, -10), textcoords="offset points",
-                        fontsize=8, va="top", annotation_clip=True, **text)  # fmt: skip
+            ax.text(x, y, row.feature[0], fontsize=12, va="center", clip_on=True, **text)
+            ax.annotate(f"{row.strength:.0f}", (x, y), (0, -6), textcoords="offset points",
+                        fontsize=7, va="top", annotation_clip=True, **text)  # fmt: skip
     ax.set_extent((west, east, south, north), crs=ax.projection)
     ax.text(0.99, 0.02, f"Fronts: WPC analysis, {label(when)}", transform=ax.transAxes,
             ha="right", fontsize=9, path_effects=HALO)  # fmt: skip
@@ -246,7 +275,7 @@ def _save_fronts(fig: Figure, base: Path, valid: datetime, data: Path) -> None:
 def _draw_clouds(
     ax, region: Region, valid: datetime, data: Path, covered: Callable[..., np.ndarray]
 ) -> None:
-    """Shade the ground and whiten the clouds, except where *covered* says there is colour."""
+    """Shade the ground and the clouds, except where *covered* says there is colour."""
     west, east, south, north = ax.get_extent()
     box = ax.get_window_extent()
     columns, rows = round(box.width), round(box.height)
@@ -259,12 +288,12 @@ def _draw_clouds(
     warm, cold = CLOUD_RANGE
     # A few steps are enough to see, and keep the image small.
     steps = np.round(np.clip((warm - temperatures) / (warm - cold), 0, 1) * CLOUD_STEPS)
-    white = np.where(np.isfinite(temperatures), 0.25 + 0.75 * steps / CLOUD_STEPS, 0)
-    image = GROUND_SHADE + white[..., None] * (1 - GROUND_SHADE)
+    amount = np.where(np.isfinite(temperatures), 0.25 + 0.75 * steps / CLOUD_STEPS, 0)
+    image = GROUND_SHADE + amount[..., None] * (CLOUD_SHADE - GROUND_SHADE)
     image[covered(lats, lons) | np.isnan(temperatures)] = 0
     ax.imshow(image, extent=(west, east, south, north), transform=ax.projection,
               interpolation="nearest", zorder=1)  # fmt: skip
-    _draw_places(ax, region)
+    _draw_places(ax, region, states="#222222", counties="#444444")  # darker than the clouds
     ax.set_extent((west, east, south, north), crs=ax.projection)
     ax.text(0.01, 0.02, f"Clouds: {satellite.name(valid)} infrared, {label(when, minutes=True)}",
             transform=ax.transAxes, fontsize=9, path_effects=HALO, zorder=10)  # fmt: skip
@@ -275,9 +304,10 @@ def plot_ptype(
 ) -> Path:
     """Map a model's precipitation type.
 
-    If ASOS reports were downloaded, they are drawn on top. The scores are for the whole
-    country, so only its maps show them and save them as a CSV. Pressure, freezing lines and fronts are saved as
-    separate see-through images, for the viewer to put on top.
+    If ASOS reports were downloaded, the types they report are drawn on top. The scores use
+    every station in the country, so only its maps show them and save them as a CSV. Stations
+    without precipitation, pressure, freezing lines and fronts are saved as separate see-through
+    images, for the viewer to put on top.
     """
     lats, lons, flags = models.read_ptype(model, valid, fxx, data)
     area = REGIONS[region]
@@ -297,7 +327,7 @@ def plot_ptype(
     )
     labels = {category: category for category in CATEGORIES}
     title = "Model"
-    scores = None
+    scores = stations = None
     if asos.available(valid, data):
         title = "Model (filled) and ASOS (markers)"
         stations = asos.read(valid, data)
@@ -329,6 +359,9 @@ def plot_ptype(
             _save_overlay(
                 fig, path, name, lambda ax, lines=lines: _draw_lines(ax, lats, lons, fields, lines)
             )
+    if stations is not None:
+        scale = area.marker_scale
+        _save_overlay(fig, path, "dry", lambda ax: _draw_dry_stations(ax, stations, scale))
     _save_fronts(fig, path, valid, data)
     return path
 

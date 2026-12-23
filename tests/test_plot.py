@@ -5,7 +5,9 @@ import pandas as pd
 import pytest
 from cartopy.mpl.geoaxes import GeoAxes
 from matplotlib.image import imread
+from shapely.geometry import Point
 
+from wx_models import plot
 from wx_models.plot import plot_accum, plot_ptype
 
 VALID = datetime(2026, 2, 28, 18, tzinfo=timezone.utc)
@@ -52,6 +54,40 @@ def test_plot_ptype_with_asos(ptype_data, reports, hits):
     path = plot_ptype("gfs", VALID, 6, ptype_data, ptype_data / "output")
     scores = pd.read_csv(path.with_suffix(".csv")).set_index("category")
     assert scores.loc["Snow", ["tp", "fn", "fp"]].tolist() == [hits, 0, 0]
+
+
+def test_dry_stations_are_drawn_apart(ptype_data):
+    (ptype_data / "asos_20260228_18z.csv").write_text(HEADER)
+    args = ("gfs", VALID, 6, ptype_data, ptype_data / "output")
+    without = imread(plot_ptype(*args))
+    (ptype_data / "asos_20260228_18z.csv").write_text(
+        HEADER + "KBBB,2026-02-28T17:55:00+00:00,30,-100,KBBB 281755Z CLR RMK AO2\n"
+    )
+    path = plot_ptype(*args)
+    assert (imread(path) == without).all()
+    dots = imread(path.with_name(f"{path.stem}_dry.png"))[..., 3]
+    assert 20 < (dots > 0).sum() < 200
+
+
+def test_crowded_places_are_thinned():
+    _, ax = plot._map("", plot.REGIONS["us"])
+    # The map is about 5000 km and 600 points wide, so half a degree is about 5 points.
+    lats, lons = np.array([40, 40.5, 41, 30]), np.array([-96, -96, -96, -96])
+    assert plot._spread_out(ax, lons, lats, 9).tolist() == [True, False, True, True]
+    assert plot._spread_out(ax, lons[:0], lats[:0], 9).tolist() == []
+
+
+def test_only_the_strongest_center_in_a_cluster_is_labelled():
+    _, ax = plot._map("", plot.REGIONS["us"])
+    centers = [("LOW", 991, 42), ("LOW", 990, 41), ("LOW", 1000, 30), ("HIGH", 1030, 41.5),
+               ("HIGH", 1035, 42.5)]  # fmt: skip
+    analysis = pd.DataFrame(
+        [(feature, strength, Point(-96, lat)) for feature, strength, lat in centers],
+        columns=["feature", "strength", "geometry"],
+    )
+    plot._draw_fronts(ax, analysis, VALID)
+    labels = [text.get_text() for text in ax.texts]
+    assert labels[:-1] == ["H", "1035", "L", "990", "L", "1000"]
 
 
 def test_plot_accum(tmp_path, write_grib):
@@ -121,12 +157,12 @@ def test_clouds_go_around_the_precipitation(tmp_path, write_grib, write_goes):
     base, pixels = imread(plot_accum(*args)), imread(clouds)
     assert pixels.shape == base.shape[:2] + (4,)
     green = np.isclose(base[:600, :, :3], [0, 160 / 255, 0], atol=0.01).all(axis=-1)
-    white = (pixels[:600] > 0.99).all(axis=-1)
+    cloudy = np.isclose(pixels[:600], plot.CLOUD_SHADE, atol=0.01).all(axis=-1)
     assert (pixels[:600][green][:, 3] == 0).mean() > 0.97  # city names and edges aside
-    assert not white[green].any()
+    assert not cloudy[green].any()
     # The cloud reaches about 30 pixels from the rain's corner, on its three dry sides.
     x = np.flatnonzero(green.sum(axis=0) > 50).max()
     y = np.flatnonzero(green[:, x - 10]).min()
-    assert white[y - 15 : y + 15, x + 3 : x + 15].all()
-    assert white[y - 25 : y - 10, x - 15 : x + 10].all()
-    assert not white[[y - 60, y + 60], x + 3 : x + 15].any()
+    assert cloudy[y - 15 : y + 15, x + 3 : x + 15].all()
+    assert cloudy[y - 25 : y - 10, x - 15 : x + 10].all()
+    assert not cloudy[[y - 60, y + 60], x + 3 : x + 15].any()

@@ -29,9 +29,10 @@ wx-models refresh --keep-days 1    # also deletes older downloads, which are abo
 
 In the viewer, step through valid times with the left and right arrow keys, and
 through forecast lengths with up and down. Tap or click a map to enlarge it, and use
-the buttons above the maps to switch clouds, fronts, pressure and freezing lines on or
-off. On the type maps, POD is the share of station reports the model caught, FAR is the share of its
-forecasts with no matching report, and n is the number of reports.
+the buttons above the maps to switch clouds, dry stations, fronts, pressure and
+freezing lines on or off. On the type maps, POD is the share of station reports the
+model caught, FAR is the share of its forecasts with no matching report, and n is the
+number of reports.
 
 Add `--model hrrr` or `--product accum`, for example, to make only some of the plots.
 Without `--valid`, the latest time is used.
@@ -72,12 +73,14 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   together. HRRR reaches 48 hours.
 - **The airport chart** shows the last day of reports and 2 days of forecasts, at the nearest
   grid point. A gauge without a heater can miss snow until it melts.
+- **Station markers** are thinned out where stations with the same type crowd together. The
+  scores use every station.
 - **Fronts, highs and lows** are analyzed by NOAA's Weather Prediction Center (WPC) every
-  3 hours. They are not the model's. Each map uses the closest analysis and shows its
-  time. The National Weather Service's site keeps them for 7 days, so download them by then.
+  3 hours. They are not the model's. Of highs or lows close together, only the strongest
+  is labelled. Each map uses the closest analysis and shows its time. The National Weather Service's site keeps them for 7 days, so download them by then.
 - **Clouds** on the MRMS maps are from NOAA's GOES-East satellite, in infrared, which works at
   night too. They are from the first scan after the valid time, while the precipitation is a
-  total over hours, so they fit short periods best. Whiter clouds have colder tops. NOAA's
+  total over hours, so they fit short periods best. Lighter clouds have colder tops. NOAA's
   cloud mask leaves out cold ground. High clouds can show several miles from where they are,
   because the satellite looks at the U.S. from the southeast.
 - **Pressure and freezing lines** on the type maps are the model's own, smoothed over about

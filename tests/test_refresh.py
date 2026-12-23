@@ -58,7 +58,7 @@ def no_downloads(monkeypatch):
             path.with_name(f"{path.stem}_fronts.png").touch()
             path.with_name(f"{path.stem}_pressure.png").touch()
             path.with_name(f"{path.stem}_clouds.png").touch()
-            path.with_suffix(".csv").touch()
+            path.with_name(f"{path.stem}_dry.png").touch()
             return type("Done", (), {"result": staticmethod(lambda: None)})
 
     monkeypatch.setattr(module, "ProcessPoolExecutor", Pool)
@@ -108,7 +108,7 @@ def test_chart_failure_keeps_the_old_chart(tmp_path, no_downloads, monkeypatch, 
     [
         ("ptype", "gfs", "_pressure.png"),
         ("ptype", "gfs", "_fronts.png"),
-        ("ptype", "gfs", ".csv"),
+        ("ptype", "gfs", "_dry.png"),
         ("accum", "mrms", "_clouds.png"),
     ],
 )
