@@ -38,17 +38,16 @@ def parse_reports(text: str) -> pd.DataFrame:
     return table.dropna(subset=["valid", "lat", "lon"])[COLUMNS].reset_index(drop=True)
 
 
-def _get(params: dict, retries: int = 3) -> str:
-    for attempt in range(retries):
+def _get(params: dict) -> str:
+    for wait in (3, 10, None):
         try:
             response = requests.get(IEM_URL, params=params, timeout=90)
             response.raise_for_status()
             return response.text
         except requests.RequestException:
-            if attempt == retries - 1:
+            if wait is None:
                 raise
-            time.sleep(3)
-    raise ValueError("retries must be at least 1")
+            time.sleep(wait)
 
 
 def _path(data: Path, valid: datetime) -> Path:

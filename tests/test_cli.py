@@ -1,0 +1,67 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from wx_models import cli
+from wx_models.asos import IEM_URL
+from wx_models.models import MODELS
+from wx_models.mrms import file_url
+
+VALID = datetime(2026, 2, 28, 18, tzinfo=timezone.utc)
+RUN = VALID - timedelta(hours=6)
+
+
+def run(command, tmp_path, *options):
+    return cli.main([command, "--valid", "2026-02-28T18", "--data", str(tmp_path), *options])
+
+
+def test_latest_valid():
+    assert cli.latest_valid(VALID - timedelta(minutes=5)) == RUN
+    assert cli.latest_valid(VALID + timedelta(minutes=5)) == VALID
+
+
+def test_run_gives_a_valid_time_for_each_length():
+    args = cli.build_parser().parse_args(["plot", "--run", "2026-02-28T12", "--fxx", "1", "3"])
+    assert cli.targets(args) == [(RUN + timedelta(hours=1), 1), (RUN + timedelta(hours=3), 3)]
+
+
+@pytest.mark.parametrize("hours", ["0", "-1", "1.5"])
+def test_forecast_length_must_be_positive(hours, capsys):
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["plot", f"--fxx={hours}"])
+    assert "whole number of hours" in capsys.readouterr().err
+
+
+def test_observations_are_not_expected_for_the_future():
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    args = cli.build_parser().parse_args(["plot", "--valid", f"{future:%Y-%m-%dT%H}"])
+    assert cli.targets(args)
+    assert cli.observed(args) == []
+
+
+def test_download_carries_on_after_a_failure(tmp_path, requests_mock, capsys):
+    requests_mock.get(MODELS["hrrr"].url.format(run=RUN, fxx=6) + ".idx", status_code=404)
+    requests_mock.get(file_url(VALID, 6), status_code=404)
+    url = MODELS["gfs"].rate_url.format(run=RUN, fxx=6)
+    requests_mock.get(url + ".idx", text="1:0:d=x:PRATE:surface:0-6 hour ave fcst:")
+    requests_mock.get(url, content=b"GRIB", status_code=206)
+
+    assert run("download", tmp_path, "--fxx", "6", "--product", "accum") == 1
+    assert [path.name for path in tmp_path.iterdir()] == ["gfs_rate_20260228_12z_f006.grib2"]
+    assert capsys.readouterr().err.count("Skipped: 404") == 2
+
+
+def test_asos_error_page_is_not_a_failure(tmp_path, requests_mock, capsys):
+    requests_mock.get(IEM_URL, text="ERROR: try again")
+    (tmp_path / "gfs_ptype_20260228_12z_f006.grib2").touch()
+    options = ("--fxx", "6", "--product", "ptype", "--model", "gfs")
+    assert run("download", tmp_path, *options) == 0
+    assert "will not show stations" in capsys.readouterr().err
+
+
+def test_plot_says_what_was_not_downloaded(tmp_path, capsys):
+    options = ("--fxx", "6", "--product", "accum", "--model", "gfs")
+    assert run("plot", tmp_path, "--output", str(tmp_path / "output"), *options) == 1
+    errors = capsys.readouterr().err
+    assert "gfs_rate_20260228_12z_f006.grib2 not found" in errors
+    assert "mrms_accum_20260228_18z_06h.grib2 not found" in errors

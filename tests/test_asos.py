@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 import pytest
+import requests
 
 from wx_models.asos import IEM_URL, download, parse_reports, read
 
@@ -27,3 +28,14 @@ def test_download_and_read(tmp_path, requests_mock):
 def test_error_text_is_not_treated_as_no_data():
     with pytest.raises(ValueError, match="Unexpected ASOS response"):
         parse_reports("ERROR: try again")
+
+
+def test_download_retries(tmp_path, requests_mock, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    requests_mock.get(IEM_URL, [{"status_code": 503}, {"text": CSV}])
+    download(VALID, tmp_path, states=["CO"])
+    assert requests_mock.call_count == 2
+
+    requests_mock.get(IEM_URL, status_code=503)
+    with pytest.raises(requests.HTTPError):
+        download(VALID, tmp_path / "other", states=["CO"])

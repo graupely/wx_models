@@ -1,9 +1,9 @@
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pytest
 
 from wx_models import models
-from wx_models.cli import build_parser, latest_valid, targets
 from wx_models.models import MODELS, byte_range, download_accum, download_ptype, rate_blocks
 
 RUN = datetime(2026, 2, 28, 18, tzinfo=timezone.utc)
@@ -99,11 +99,31 @@ def test_which_forecasts_exist(model, hour, fxx, expected):
     assert MODELS[model].has(RUN.replace(hour=hour), fxx) is expected
 
 
-def test_latest_valid():
-    assert latest_valid(RUN - timedelta(minutes=5)) == RUN - timedelta(hours=6)
-    assert latest_valid(RUN + timedelta(minutes=5)) == RUN
+def test_read_cuts_global_grids_and_converts_units(tmp_path, write_grib):
+    lats, lons = np.arange(90.0, -91, -10), np.arange(0.0, 360, 10)
+    rate = np.zeros((len(lats), len(lons)))
+    rate[lats == 40, lons == 260] = 25.4 / 3600 / 6
+    write_grib(tmp_path / "gfs_rate_20260228_18z_f006.grib2", {"prate": rate}, lats, lons)
+
+    lats, lons, precip = models.read_accum("gfs", RUN + timedelta(hours=6), 6, tmp_path)
+    assert (lats.min(), lats.max(), lons.min(), lons.max()) == (20, 50, -130, -60)
+    row, column = np.unravel_index(precip.argmax(), precip.shape)
+    assert (lats[row, column], lons[row, column]) == (40, -100)
+    assert precip.max() == pytest.approx(1, rel=1e-3)
+    assert (precip > 0.01).sum() == 1
 
 
-def test_run_gives_a_valid_time_for_each_length():
-    args = build_parser().parse_args(["plot", "--run", "2026-02-28T18", "--fxx", "1", "3"])
-    assert targets(args) == [(RUN + timedelta(hours=1), 1), (RUN + timedelta(hours=3), 3)]
+def test_read_ptype_keeps_each_flag_apart(tmp_path, write_grib):
+    lats, lons = np.array([40.0, 30.0]), np.array([250.0, 260.0])
+    flags = {
+        "crain": [[1, 1], [0, 0]],
+        "csnow": [[0, 1], [0, 0]],
+        "cfrzr": [[0, 0], [1, 0]],
+        "cicep": [[0, 0], [0, 0]],
+    }
+    write_grib(tmp_path / "gfs_ptype_20260228_18z_f006.grib2", flags, lats, lons)
+    _, _, result = models.read_ptype("gfs", RUN + timedelta(hours=6), 6, tmp_path)
+    assert result["Rain"].tolist() == [[True, True], [False, False]]
+    assert result["Snow"].tolist() == [[False, True], [False, False]]
+    assert result["Freezing Rain"].tolist() == [[False, False], [True, False]]
+    assert not result["Ice Pellets"].any()

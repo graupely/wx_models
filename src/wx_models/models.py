@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -148,7 +149,11 @@ def _read(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
 
     fields = {}
     lats = lons = None
-    for dataset in cfgrib.open_datasets(str(existing(path)), backend_kwargs={"indexpath": ""}):
+    with warnings.catch_warnings():
+        # cfgrib triggers a notice about a future xarray default that makes no difference here.
+        warnings.simplefilter("ignore", FutureWarning)
+        datasets = cfgrib.open_datasets(str(existing(path)), backend_kwargs={"indexpath": ""})
+    for dataset in datasets:
         lats, lons = dataset["latitude"].values, dataset["longitude"].values
         fields.update({str(name): dataset[name].values for name in dataset.data_vars})
     lons = np.where(lons > 180, lons - 360, lons)

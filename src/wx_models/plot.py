@@ -71,7 +71,8 @@ def _draw_stations(ax, stations: pd.DataFrame) -> None:
     )
     for category in reversed(DISPLAY_PRIORITY):
         color, marker, size = PTYPE_STYLE[category]
-        subset = stations[[category in types for types in stations["types"]]]
+        reported = np.array([category in types for types in stations["types"]], dtype=bool)
+        subset = stations[reported]
         ax.scatter(
             subset["lon"],
             subset["lat"],

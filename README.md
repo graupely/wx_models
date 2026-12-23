@@ -19,7 +19,8 @@ In the viewer, step through valid times with the left and right arrow keys, and
 through forecast lengths with up and down.
 
 Add `--model hrrr` or `--product accum`, for example, to make only some of the plots.
-Without `--valid`, the latest time is used. GFS runs every 6 hours, so valid times of
+Without `--valid`, the latest time is used.
+Anything that cannot be downloaded or plotted is reported and skipped. GFS runs every 6 hours, so valid times of
 00, 06, 12 and 18 UTC with forecast lengths in steps of 6 hours cover both models.
 HRRR forecasts end at 48 hours, and at 18 hours for runs between those times. GFS
 forecasts go out to 384 hours, every 3 hours after 120.

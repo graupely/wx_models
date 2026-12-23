@@ -5,11 +5,11 @@ from __future__ import annotations
 import argparse
 import sys
 import webbrowser
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
-
-import requests
 
 from wx_models import asos, models, mrms
 
@@ -22,6 +22,12 @@ def parse_time(text: str) -> datetime:
         return datetime.strptime(text, "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
     except ValueError:
         raise argparse.ArgumentTypeError(f"{text!r} is not in the form YYYY-MM-DDTHH") from None
+
+
+def parse_hours(text: str) -> int:
+    if not text.isdecimal() or int(text) == 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of hours above 0")
+    return int(text)
 
 
 def observed_until() -> datetime:
@@ -63,24 +69,38 @@ def observed(args: argparse.Namespace) -> list[tuple[datetime, int]]:
     return [(valid, fxx) for valid, fxx in targets(args) if valid <= observed_until()]
 
 
-def download(args: argparse.Namespace) -> None:
-    for model, valid, fxx in forecasts(args):
+def attempt(job: Callable[[], object]) -> bool:
+    """Run one job. If it fails, say why and let the others carry on."""
+    try:
+        result = job()
+    except (OSError, RuntimeError, ValueError) as error:  # OSError includes requests' errors
+        print(f"Skipped: {error}", file=sys.stderr)
+        return False
+    print(*(result if isinstance(result, list) else [result]), sep="\n")
+    return True
+
+
+def download(args: argparse.Namespace) -> bool:
+    jobs = []
+    for forecast in forecasts(args):
         if "accum" in args.product:
-            print(*models.download_accum(model, valid, fxx, args.data), sep="\n")
+            jobs.append(partial(models.download_accum, *forecast, args.data))
         if "ptype" in args.product:
-            print(models.download_ptype(model, valid, fxx, args.data))
+            jobs.append(partial(models.download_ptype, *forecast, args.data))
     if "accum" in args.product:
-        for valid, fxx in observed(args):
-            print(*mrms.download_accum(valid, fxx, args.data), sep="\n")
+        jobs += [partial(mrms.download_accum, *pair, args.data) for pair in observed(args)]
+    failed = [job for job in jobs if not attempt(job)]
+
     if "ptype" in args.product:
-        try:
-            for valid in sorted({valid for valid, _ in observed(args)}):
-                print(asos.download(valid, args.data))
-        except requests.RequestException as error:
-            print(f"No ASOS reports, so maps will not show stations: {error}", file=sys.stderr)
+        # Maps can do without stations, so this does not count as a failure.
+        for valid in sorted({valid for valid, _ in observed(args)}):
+            if not attempt(partial(asos.download, valid, args.data)):
+                print("Maps without ASOS reports will not show stations", file=sys.stderr)
+                break
+    return not failed
 
 
-def plot(args: argparse.Namespace) -> None:
+def plot(args: argparse.Namespace) -> bool:
     from wx_models.plot import plot_accum, plot_ptype
 
     jobs = []
@@ -90,16 +110,18 @@ def plot(args: argparse.Namespace) -> None:
     if "accum" in args.product:
         jobs += [(plot_accum, "mrms", valid, fxx) for valid, fxx in observed(args)]
     with ProcessPoolExecutor(MAX_WORKERS) as pool:
-        for result in [pool.submit(*job, args.data, args.output) for job in jobs]:
-            print(result.result())
+        futures = [pool.submit(*job, args.data, args.output) for job in jobs]
+        failed = [future for future in futures if not attempt(future.result)]
+    return not failed
 
 
-def view(args: argparse.Namespace) -> None:
+def view(args: argparse.Namespace) -> bool:
     from wx_models.view import build_page
 
     page = build_page(args.output).resolve()
     print(page)
     webbrowser.open(page.as_uri())
+    return True
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -112,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="valid times in UTC (default: the latest 00, 06, 12 or 18 UTC)")
     start.add_argument("--run", type=parse_time, nargs="+", metavar="YYYY-MM-DDTHH",
                        help="model start times in UTC, instead of valid times")
-    times.add_argument("--fxx", type=int, nargs="+", default=[6, 12, 24, 48], metavar="HOURS",
+    times.add_argument("--fxx", type=parse_hours, nargs="+", default=[6, 12, 24, 48], metavar="HOURS",
                        help="forecast lengths, also the accumulation period (default: 6 12 24 48)")
     times.add_argument("--model", nargs="+", default=list(models.MODELS), choices=models.MODELS,
                        help="default: all")
@@ -131,6 +153,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> int:
+    """Return 0, or 1 if any download or plot failed."""
     args = build_parser().parse_args(argv)
-    args.command(args)
+    return 0 if args.command(args) else 1
