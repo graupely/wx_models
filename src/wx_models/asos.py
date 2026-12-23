@@ -1,6 +1,7 @@
-"""Read ASOS reports from NOAA's hourly archive (GHCNh) on AWS.
+"""Read ASOS reports as original METAR text, from two NOAA sources.
 
-The archive holds the original METAR text. It runs a few days behind.
+The Aviation Weather Center has the last 30 days, up to the present. NOAA's hourly
+archive (GHCNh) on AWS has older reports, but runs a few days behind.
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,7 +22,14 @@ from urllib3.util.retry import Retry
 from wx_models.categories import decode_metar
 from wx_models.files import existing, save
 
-BASE_URL = "https://noaa-ghcnh-pds.s3.amazonaws.com/hourly"
+ARCHIVE_URL = "https://noaa-ghcnh-pds.s3.amazonaws.com/hourly"
+RECENT_URL = "https://aviationweather.gov/api/data/metar"
+# The Aviation Weather Center keeps 30 days. Leave a day to spare.
+RECENT_DAYS = 29
+# It returns at most 400 reports at once, and allows 100 requests a minute.
+MAX_REPORTS = 400
+STATIONS_PER_REQUEST = 100
+SECONDS_PER_REQUEST = 0.7
 CONUS_STATES = {
     "AL", "AR", "AZ", "CA", "CO", "CT", "DE", "FL", "GA", "IA", "ID", "IL",
     "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT",
@@ -60,7 +69,7 @@ def types_in_metar(metar: str) -> frozenset[str] | None:
 
 
 def _file_url(station: str, year: int) -> str:
-    return f"{BASE_URL}/access/by-year/{year}/psv/GHCNh_{station}_{year}.psv"
+    return f"{ARCHIVE_URL}/access/by-year/{year}/psv/GHCNh_{station}_{year}.psv"
 
 
 def _time(line: bytes) -> datetime:
@@ -110,6 +119,49 @@ def rows_between(
         low = following
 
 
+def _report(station: dict[str, str], when: datetime, text: str) -> list[tuple]:
+    """Return one row to save, or nothing if the text holds no METAR."""
+    match = _METAR.search(text)
+    if not match:
+        return []
+    position = station["LATITUDE"], station["LONGITUDE"]
+    return [(station["ICAO"], when.isoformat(), *position, match[0].strip())]
+
+
+def recent_reports(
+    session: requests.Session, stations: list[dict[str, str]], valid: datetime
+) -> list[tuple]:
+    """Return METARs near one time from the Aviation Weather Center."""
+    by_id = {station["ICAO"]: station for station in stations}
+    ids = list(by_id)
+    batches = [
+        ids[i : i + STATIONS_PER_REQUEST] for i in range(0, len(ids), STATIONS_PER_REQUEST)
+    ]
+    reports = []
+    while batches:
+        batch = batches.pop()
+        params = {
+            "ids": ",".join(batch),
+            "format": "json",
+            "hours": 1,
+            "date": f"{valid + WINDOW:%Y%m%d_%H%M%S}Z",
+        }
+        response = session.get(RECENT_URL, params=params, timeout=60)
+        response.raise_for_status()
+        time.sleep(SECONDS_PER_REQUEST)
+        entries = response.json() if response.content else []
+        if len(entries) >= MAX_REPORTS and len(batch) > 1:
+            # Some were probably left out, so ask again in two halves.
+            half = len(batch) // 2
+            batches += [batch[:half], batch[half:]]
+            continue
+        for entry in entries:
+            when = datetime.fromtimestamp(entry["obsTime"], timezone.utc)
+            if abs(when - valid) <= WINDOW:
+                reports += _report(by_id[entry["icaoId"]], when, entry["rawOb"])
+    return reports
+
+
 def _station_reports(
     session: requests.Session, station: dict[str, str], valid: datetime
 ) -> list[tuple] | None:
@@ -123,13 +175,23 @@ def _station_reports(
         raise
     if rows is None:
         return None
-    metars = [(_time(row), _METAR.search(row.decode(errors="replace"))) for row in rows]
     return [
-        (station["ICAO"], time.isoformat(), station["LATITUDE"], station["LONGITUDE"],
-         match[0].split("|")[0])
-        for time, match in metars
-        if match
+        report
+        for row in rows
+        for report in _report(station, _time(row), row.decode(errors="replace").replace("|", "\n"))
     ]
+
+
+def archive_reports(
+    session: requests.Session, stations: list[dict[str, str]], valid: datetime
+) -> list[tuple]:
+    """Return METARs near one time from NOAA's hourly archive."""
+    with ThreadPoolExecutor(WORKERS) as pool:
+        results = list(pool.map(lambda station: _station_reports(session, station, valid), stations))
+    # A few files stop early because the station closed. Most do when the time is too recent.
+    if results.count(None) > len(results) / 2:
+        raise ValueError(f"NOAA's ASOS archive does not reach {valid:%Y-%m-%d %H} UTC yet")
+    return [report for result in results if result for report in result]
 
 
 def _path(data: Path, valid: datetime) -> Path:
@@ -141,19 +203,18 @@ def download(valid: datetime, data: Path) -> Path:
     path = _path(data, valid)
     if path.exists():
         return path
-    with requests.Session() as session, ThreadPoolExecutor(WORKERS) as pool:
-        retries = HTTPAdapter(max_retries=Retry(3, backoff_factor=1), pool_maxsize=WORKERS)
-        session.mount("https://", retries)
-        response = session.get(f"{BASE_URL}/doc/ghcnh-station-list.csv", timeout=60)
+    age = datetime.now(timezone.utc) - valid
+    fetch = recent_reports if age < timedelta(days=RECENT_DAYS) else archive_reports
+    with requests.Session() as session:
+        retries = Retry(3, backoff_factor=1, status_forcelist=[429, 502, 503, 504])
+        session.mount("https://", HTTPAdapter(max_retries=retries, pool_maxsize=WORKERS))
+        response = session.get(f"{ARCHIVE_URL}/doc/ghcnh-station-list.csv", timeout=60)
         response.raise_for_status()
-        stations = parse_stations(response.text)
-        results = list(pool.map(lambda station: _station_reports(session, station, valid), stations))
-    # A few files stop early because the station closed. Most do when the time is too recent.
-    if results.count(None) > len(results) / 2:
-        raise ValueError(f"NOAA's ASOS archive does not reach {valid:%Y-%m-%d %H} UTC yet")
-    reports = [report for result in results if result for report in result]
+        reports = fetch(session, parse_stations(response.text), valid)
+    if not reports:
+        raise ValueError(f"There are no ASOS reports for {valid:%Y-%m-%d %H} UTC")
     text = io.StringIO()
-    csv.writer(text).writerows([HEADER, *reports])
+    csv.writer(text).writerows([HEADER, *sorted(reports)])
     return save(path, text.getvalue().encode())
 
 

@@ -40,7 +40,7 @@ def serve(requests_mock):
 
         requests_mock.get(url, content=answer)
 
-    requests_mock.get(f"{asos.BASE_URL}/doc/ghcnh-station-list.csv", text=STATIONS)
+    requests_mock.get(f"{asos.ARCHIVE_URL}/doc/ghcnh-station-list.csv", text=STATIONS)
     return add
 
 
@@ -78,7 +78,13 @@ def test_types_in_metar(metar, expected):
     assert asos.types_in_metar(metar) == expected
 
 
-def test_download_and_read(serve, requests_mock, tmp_path):
+@pytest.fixture
+def archive(monkeypatch):
+    """Use the archive whatever today's date is."""
+    monkeypatch.setattr(asos, "RECENT_DAYS", 0)
+
+
+def test_download_and_read(archive, serve, requests_mock, tmp_path):
     metars = {
         VALID - timedelta(minutes=30): "KONE 281730Z RA RMK AO2",
         VALID - timedelta(minutes=20): "KONE 281740Z RA RMK AO2",
@@ -98,9 +104,55 @@ def test_download_and_read(serve, requests_mock, tmp_path):
     assert stations["types"].tolist() == [{"Snow"}]
 
 
-def test_download_before_the_archive_catches_up(serve, tmp_path):
+def test_download_before_the_archive_catches_up(archive, serve, tmp_path):
     for station in ("USW1", "USW2"):
         serve(asos._file_url(station, 2026), yearly_file(24))
     with pytest.raises(ValueError, match="does not reach 2026-02-28 18 UTC yet"):
         asos.download(VALID, tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+@pytest.fixture
+def recent(monkeypatch, requests_mock):
+    """Serve one report per station every 20 minutes, with the real limit on entries."""
+    monkeypatch.setattr(asos, "RECENT_DAYS", 10**6)
+    monkeypatch.setattr(asos, "SECONDS_PER_REQUEST", 0)
+
+    def answer(request, context):
+        assert request.qs["date"] == ["20260228_182000z"]
+        entries = [
+            {
+                "icaoId": station.upper(),
+                "obsTime": int((VALID + timedelta(minutes=minutes)).timestamp()),
+                "rawOb": f"METAR {station.upper()} 281800Z -SN RMK AO2",
+            }
+            for station in request.qs["ids"][0].split(",")
+            for minutes in (-40, -20, 0, 20)
+        ]
+        return entries[: asos.MAX_REPORTS]
+
+    return requests_mock.get(asos.RECENT_URL, json=answer)
+
+
+def test_recent_reports(recent, serve, tmp_path):
+    asos.download(VALID, tmp_path)
+    stations = asos.read(VALID, tmp_path)
+    assert stations["station"].tolist() == ["KONE", "KTWO"]
+    assert stations["lat"].tolist() == [40, 41]
+    assert set(stations["valid"]) == {VALID}
+    assert stations["types"].tolist() == [{"Snow"}, {"Snow"}]
+
+
+def test_recent_reports_are_complete_past_the_limit(recent, monkeypatch):
+    monkeypatch.setattr(asos, "MAX_REPORTS", 10)
+    stations = [{"ICAO": f"K{i:03}", "LATITUDE": "40", "LONGITUDE": "-100"} for i in range(9)]
+    reports = asos.recent_reports(asos.requests.Session(), stations, VALID)
+    assert len(set(reports)) == len(reports) == 9 * 3
+
+
+def test_no_recent_reports(serve, monkeypatch, requests_mock, tmp_path):
+    monkeypatch.setattr(asos, "RECENT_DAYS", 10**6)
+    monkeypatch.setattr(asos, "SECONDS_PER_REQUEST", 0)
+    requests_mock.get(asos.RECENT_URL, status_code=204)
+    with pytest.raises(ValueError, match="no ASOS reports"):
+        asos.download(VALID, tmp_path)

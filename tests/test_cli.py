@@ -51,7 +51,7 @@ def test_download_carries_on_after_a_failure(tmp_path, requests_mock, capsys):
 
 
 def test_missing_asos_is_not_a_failure(tmp_path, requests_mock, capsys):
-    requests_mock.get(f"{asos.BASE_URL}/doc/ghcnh-station-list.csv", status_code=503)
+    requests_mock.get(f"{asos.ARCHIVE_URL}/doc/ghcnh-station-list.csv", status_code=503)
     (tmp_path / "gfs_ptype_20260228_12z_f006.grib2").touch()
     options = ("--fxx", "6", "--product", "ptype", "--model", "gfs")
     assert run("download", tmp_path, *options) == 0

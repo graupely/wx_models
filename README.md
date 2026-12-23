@@ -43,8 +43,9 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   order: freezing rain, ice pellets, snow, rain.
 - Drizzle counts as rain and snow grains count as snow. Blowing and drifting snow do
   not count. Reports with hail, ice crystals or unknown precipitation are not scored.
-- ASOS reports come from NOAA's hourly archive (GHCNh), which runs a few days behind.
-  Maps for more recent times are made without stations.
+- ASOS reports from the last 30 days come from NOAA's Aviation Weather Center. Older
+  ones come from NOAA's hourly archive (GHCNh). If neither has reports for a time, the
+  maps are made without stations.
 - Only stations marked AO2 are used, and only while their precipitation type and
   freezing rain sensors work. Others cannot tell a dry hour from one they missed.
 - Each station uses its report closest to the valid time, within 20 minutes, and the
