@@ -29,8 +29,8 @@ wx-models refresh --keep-days 1    # also deletes older downloads, which are abo
 
 In the viewer, step through valid times with the left and right arrow keys, and
 through forecast lengths with up and down. Tap or click a map to enlarge it, and use
-the buttons above the maps to switch clouds, fronts, pressure and freezing lines on or off. On the type
-maps, POD is the share of station reports the model caught, FAR is the share of its
+the buttons above the maps to switch clouds, fronts, pressure and freezing lines on or
+off. On the type maps, POD is the share of station reports the model caught, FAR is the share of its
 forecasts with no matching report, and n is the number of reports.
 
 Add `--model hrrr` or `--product accum`, for example, to make only some of the plots.
