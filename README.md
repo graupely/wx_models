@@ -16,7 +16,9 @@ wx-models view                                                            # open
 ```
 
 In the viewer, step through valid times with the left and right arrow keys, and
-through forecast lengths with up and down.
+through forecast lengths with up and down. Tap or click a map to enlarge it. On the type
+maps, POD is the share of station reports the model caught, FAR is the share of its
+forecasts with no matching report, and n is the number of reports.
 
 Add `--model hrrr` or `--product accum`, for example, to make only some of the plots.
 Without `--valid`, the latest time is used.
