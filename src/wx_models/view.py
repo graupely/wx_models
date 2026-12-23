@@ -7,13 +7,19 @@ import re
 from importlib.resources import files
 from pathlib import Path
 
-PLOT_NAME = re.compile(r"(ptype|accum)_(\d{8}_\d{2})z_f(\d+)\.png")
+PLOT_NAME = re.compile(r"(ptype|accum)_(\w+)_(\d{8}_\d{2})z_f(\d+)\.png")
 
 
 def build_page(output: Path) -> Path:
     """Write index.html listing every plot in *output*."""
     plots = [
-        {"file": path.name, "product": match[1], "valid": match[2], "fxx": int(match[3])}
+        {
+            "file": path.name,
+            "product": match[1],
+            "source": match[2],
+            "valid": match[3],
+            "fxx": int(match[4]),
+        }
         for path in sorted(output.glob("*.png"))
         if (match := PLOT_NAME.fullmatch(path.name))
     ]

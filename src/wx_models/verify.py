@@ -21,14 +21,15 @@ def _unit_vectors(lats, lons) -> np.ndarray:
 class GridMatcher:
     """Find the nearest grid point by true distance, not by degrees."""
 
-    def __init__(self, lats: np.ndarray, lons: np.ndarray):
+    def __init__(self, lats: np.ndarray, lons: np.ndarray, max_km: float = 5):
+        self._max_km = max_km
         self._tree = KDTree(_unit_vectors(lats, lons))
 
-    def nearest(self, lats, lons, max_km: float = 5.0) -> tuple[np.ndarray, np.ndarray]:
-        """Return flat grid indices, and whether each one is within *max_km*."""
+    def nearest(self, lats, lons) -> tuple[np.ndarray, np.ndarray]:
+        """Return flat grid indices, and whether each one is close enough."""
         chord, index = self._tree.query(_unit_vectors(lats, lons))
         distance = 2 * EARTH_RADIUS_KM * np.arcsin(np.clip(chord / 2, 0, 1))
-        return index, distance <= max_km
+        return index, distance <= self._max_km
 
 
 def score_types(observed: Mapping, forecast: Mapping) -> pd.DataFrame:

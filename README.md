@@ -2,38 +2,46 @@
 
 Download, plot and view precipitation from weather models and observations.
 
-| Plot | Model | Compared with |
-|------|-------|---------------|
-| `accum`: accumulated precipitation | HRRR | MRMS multi-sensor analysis |
-| `ptype`: precipitation type | HRRR's own type flags | ASOS station reports |
+| Plot | Models | Compared with |
+|------|--------|---------------|
+| `accum`: accumulated precipitation | HRRR, GFS | MRMS multi-sensor analysis |
+| `ptype`: precipitation type | HRRR, GFS | ASOS station reports |
 
 ```bash
 pip install -e ".[dev]"
 
-wx-models download --valid 2026-02-28T19 --fxx 1 6   # saves to data/
-wx-models plot --valid 2026-02-28T19 --fxx 1 6       # saves to output/
-wx-models view                                       # opens the plots in a browser
+wx-models download --valid 2026-12-22T12 2026-12-22T18 --fxx 6 12 24 48   # saves to data/
+wx-models plot --valid 2026-12-22T12 2026-12-22T18 --fxx 6 12 24 48       # saves to output/
+wx-models view                                                            # opens a browser
 ```
 
-Add `--product accum` or `--product ptype` to work with one plot only. `--valid`
-takes several times. Without it, the latest hour is used.
+In the viewer, step through valid times with the left and right arrow keys, and
+through forecast lengths with up and down.
+
+Add `--model hrrr` or `--product accum`, for example, to make only some of the plots.
+Without `--valid`, the latest time is used. GFS runs every 6 hours, so valid times of
+00, 06, 12 and 18 UTC with forecast lengths in steps of 6 hours cover both models.
+HRRR forecasts end at 48 hours, and at 18 hours for runs between those times.
 
 ## How the comparisons work
 
 - **Accumulation** covers the whole forecast, from the start of the run to the valid
-  time, so F06 is a 6-hour total. MRMS covers the same hours, averaged to about 4 km.
+  time, so a 6-hour forecast is a 6-hour total. MRMS covers the same hours, averaged to
+  about 4 km.
 - **Types** can coincide at a station or grid point. Each type is scored on its own,
   so a rain and snow mix counts towards both. Maps show one type per point, in this
   order: freezing rain, ice pellets, snow, rain.
 - Drizzle counts as rain and snow grains count as snow. Blowing and drifting snow do
   not count. Reports with hail, ice crystals or unknown precipitation are not scored.
 - Each station uses its report closest to the valid time, within 20 minutes, and the
-  nearest grid point within 5 km. The probability of detection (POD) and false alarm
-  ratio (FAR) are saved as a CSV next to each type map.
+  nearest grid point, within 5 km for HRRR and 20 km for GFS. The probability of detection (POD) and false alarm
+  ratio (FAR) are saved as a CSV next to each type map. If the ASOS site cannot be
+  reached, the maps are made without stations.
+- Types are the model's own flags at the valid time, not an average over the forecast.
 
 ## Code
 
-- `hrrr.py`, `mrms.py`, `asos.py`: download and read each source
+- `models.py`, `mrms.py`, `asos.py`: download and read each source
 - `categories.py`: precipitation types and METAR decoding
 - `verify.py`: match stations to the grid and score types
 - `plot.py`, `view.py`, `viewer.html`: maps, and the page to browse them

@@ -7,8 +7,8 @@ from wx_models.verify import GridMatcher, verify_grid
 
 def test_matcher_uses_true_distance():
     # At 60N one degree of longitude is about half as long as one of latitude.
-    index, near = GridMatcher(np.array([60.0, 60.6]), np.array([-99.0, -100.0])).nearest(
-        [60.0], [-100.0], max_km=60
+    index, near = GridMatcher(np.array([60.0, 60.6]), np.array([-99.0, -100.0]), 60).nearest(
+        [60.0], [-100.0]
     )
     assert index[0] == 0
     assert near[0]

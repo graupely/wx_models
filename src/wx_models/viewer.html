@@ -2,62 +2,141 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<title>Precipitation forecast viewer</title>
+<meta name="claude:search" content="A viewer for precipitation maps. Pick accumulation or precipitation type, then step through valid times and forecast lengths to compare weather models with each other and with an analysis. Maps sit side by side, or stacked on a phone.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Precipitation plots</title>
 <style>
-  body { margin: 0; font: 15px system-ui, sans-serif; background: #fff; color: #222; }
-  header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center;
-           padding: 10px 16px; border-bottom: 1px solid #ccc; }
-  select { font: inherit; padding: 4px; }
-  img { display: block; max-width: 100%; max-height: calc(100vh - 70px); margin: 8px auto; }
-  p { text-align: center; }
+:root { color-scheme: light dark; --bg: light-dark(#fff, #0e0e0e); --ink: light-dark(#111, #f2f2f2);
+        --line: light-dark(#bbb, #555); --on: light-dark(#111, #f2f2f2); --on-ink: light-dark(#fff, #111); }
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 Archivo, Helvetica, Arial, sans-serif }
+header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 3px solid var(--ink);
+         padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px 24px }
+fieldset { border: 0; margin: 0; padding: 0; display: flex; align-items: center; gap: 4px }
+button, select { font: inherit; min-height: 44px; min-width: 44px; padding: 0 12px; color: inherit;
+                 background: var(--bg); border: 1px solid var(--line); border-radius: 4px }
+button { cursor: pointer }
+button[aria-pressed=true] { background: var(--on); color: var(--on-ink) }
+button:disabled { opacity: .35; cursor: default }
+:focus-visible { outline: 3px solid #e4002b; outline-offset: 1px }
+main { display: grid; gap: 12px; padding: 12px 16px;
+       grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) }
+img { display: block; width: 100%; height: auto; background: #fff }
+main p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
+@media (max-width: 600px) {
+  header { padding: 6px 12px; gap: 6px }
+  header fieldset { width: 100% }
+  header select, #product button, #source button { flex: 1 }
+  main { padding: 8px 0 }
+  main p { padding: 16px 12px }
+}
 </style>
 </head>
 <body>
 <header>
-  <label>Plot <select id="product"></select></label>
-  <label>Valid time <select id="valid"></select></label>
-  <label>Forecast hour <select id="fxx"></select></label>
-  <span>Left and right arrows change the valid time. Up and down change the forecast hour.</span>
+  <fieldset id="product" aria-label="Plot"></fieldset>
+  <fieldset id="source" aria-label="Sources shown"></fieldset>
+  <fieldset aria-label="Valid time">
+    <button id="valid-back" aria-label="Earlier valid time">&#8249;</button>
+    <select id="valid" aria-label="Valid time"></select>
+    <button id="valid-next" aria-label="Later valid time">&#8250;</button>
+  </fieldset>
+  <fieldset aria-label="Forecast length">
+    <button id="fxx-back" aria-label="Shorter forecast">&#8249;</button>
+    <select id="fxx" aria-label="Forecast length"></select>
+    <button id="fxx-next" aria-label="Longer forecast">&#8250;</button>
+  </fieldset>
 </header>
-<img id="image" alt="">
-<p id="missing" hidden>There is no plot for this combination.</p>
+<main id="maps"></main>
 <script>
+{
 const plots = __PLOTS__;
-const names = { ptype: "Precipitation type", accum: "Accumulation" };
-const labels = {
-  product: v => names[v],
-  valid: v => `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)} ${v.slice(9)} UTC`,
-  fxx: v => `F${String(v).padStart(2, "0")}`,
-};
+const productNames = { accum: "Accumulation", ptype: "Type" };
+const sourceNames = { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" };
+const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const el = id => document.getElementById(id);
+const byKey = new Map(plots.map(p => [[p.product, p.source, p.valid, p.fxx].join(), p.file]));
+const products = Object.keys(productNames).filter(k => plots.some(p => p.product === k));
+const sources = Object.keys(sourceNames).filter(k => plots.some(p => p.source === k));
+const hidden = new Set();
+let product = products[0];
 
-for (const key of Object.keys(labels)) {
-  const values = [...new Set(plots.map(p => p[key]))];
-  values.sort((a, b) => (a > b) - (a < b));
-  for (const v of values) el(key).add(new Option(labels[key](v), v));
-  el(key).addEventListener("change", show);
-}
+const file = (source, valid, fxx) => byKey.get([product, source, valid, fxx].join());
+const inProduct = source => plots.some(p => p.product === product && p.source === source);
+
+for (const v of [...new Set(plots.map(p => p.valid))].sort())
+  el("valid").add(new Option(`${months[v.slice(4, 6) - 1]} ${+v.slice(6, 8)}, ${v.slice(9)} UTC`, v));
+for (const v of [...new Set(plots.map(p => p.fxx))].sort((a, b) => a - b))
+  el("fxx").add(new Option(`${v}-hour forecast`, v));
 el("valid").selectedIndex = el("valid").length - 1;
 
-function show() {
-  const plot = plots.find(p => Object.keys(labels).every(k => String(p[k]) === el(k).value));
-  el("image").hidden = !plot;
-  el("missing").hidden = Boolean(plot);
-  if (plot) { el("image").src = plot.file; el("image").alt = plot.file; }
+function addButton(group, id, label, onClick) {
+  const button = document.createElement("button");
+  button.id = `${group}-${id}`;
+  button.textContent = label;
+  button.addEventListener("click", () => { onClick(); show(); });
+  el(group).append(button);
 }
-
-const steps = { ArrowLeft: ["valid", -1], ArrowRight: ["valid", 1],
-                ArrowUp: ["fxx", 1], ArrowDown: ["fxx", -1] };
-document.addEventListener("keydown", event => {
-  if (!steps[event.key]) return;
-  event.preventDefault();
-  const [key, step] = steps[event.key];
-  const list = el(key);
-  list.selectedIndex = Math.min(Math.max(list.selectedIndex + step, 0), list.length - 1);
-  show();
+for (const key of products) addButton("product", key, productNames[key], () => { product = key; });
+for (const key of sources) addButton("source", key, sourceNames[key], () => {
+  hidden.has(key) ? hidden.delete(key) : hidden.add(key);
 });
+
+function step(id, by) {
+  const next = el(id).selectedIndex + by;
+  if (next >= 0 && next < el(id).length) { el(id).selectedIndex = next; show(); }
+}
+for (const id of ["valid", "fxx"]) {
+  el(id).addEventListener("change", show);
+  el(`${id}-back`).addEventListener("click", () => step(id, -1));
+  el(`${id}-next`).addEventListener("click", () => step(id, 1));
+}
+const keys = { ArrowLeft: ["valid", -1], ArrowRight: ["valid", 1],
+               ArrowUp: ["fxx", 1], ArrowDown: ["fxx", -1] };
+document.addEventListener("keydown", event => {
+  if (!keys[event.key] || event.target.tagName === "SELECT") return;
+  event.preventDefault();
+  step(...keys[event.key]);
+});
+
+function show() {
+  const valid = el("valid").value, fxx = el("fxx").value;
+  for (const key of products) el(`product-${key}`).setAttribute("aria-pressed", key === product);
+  for (const key of sources) {
+    el(`source-${key}`).setAttribute("aria-pressed", !hidden.has(key));
+    el(`source-${key}`).hidden = !inProduct(key);
+  }
+  for (const id of ["valid", "fxx"]) {
+    el(`${id}-back`).disabled = el(id).selectedIndex === 0;
+    el(`${id}-next`).disabled = el(id).selectedIndex === el(id).length - 1;
+  }
+  const shown = sources.filter(key => inProduct(key) && !hidden.has(key));
+  el("maps").replaceChildren(...shown.map(key => {
+    const name = file(key, valid, fxx);
+    const node = document.createElement(name ? "img" : "p");
+    if (name) {
+      node.width = 1170; node.height = 780;
+      node.alt = `${sourceNames[key]} ${productNames[product].toLowerCase()} map`;
+      node.src = name;
+    } else {
+      node.textContent = `There is no ${sourceNames[key]} map for this time and forecast length.`;
+    }
+    return node;
+  }));
+  // Fetch the maps one step away, so stepping feels immediate.
+  for (const [id, by] of Object.values(keys)) {
+    const option = el(id).options[el(id).selectedIndex + by];
+    if (!option) continue;
+    for (const key of shown) {
+      const name = id === "valid" ? file(key, option.value, fxx) : file(key, valid, option.value);
+      if (name) new Image().src = name;
+    }
+  }
+}
 show();
+}
 </script>
 </body>
 </html>

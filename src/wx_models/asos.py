@@ -85,6 +85,10 @@ def download(valid: datetime, data: Path, states: Iterable[str] = CONUS_STATES) 
     return save(path, ("\n".join(lines) + "\n").encode())
 
 
+def available(valid: datetime, data: Path) -> bool:
+    return _path(data, valid).exists()
+
+
 def read(valid: datetime, data: Path) -> pd.DataFrame:
     """Return each station's report closest to the valid time."""
     return nearest_reports(parse_reports(existing(_path(data, valid)).read_text()), valid)
