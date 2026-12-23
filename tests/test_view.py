@@ -56,10 +56,3 @@ def test_site_bundles_maps_by_day_and_leaves_lines_apart(tmp_path):
     before = (site / "past_us_accum_20261223_00_long.json").stat().st_mtime_ns
     build_site(output, site)
     assert (site / "past_us_accum_20261223_00_long.json").stat().st_mtime_ns == before
-
-
-def test_only_a_page_with_a_task_can_ask_for_a_refresh(tmp_path):
-    Image.new("RGB", (4, 4)).save(tmp_path / "accum_gfs_20261223_00z_f006.png")
-    assert "const task = null;" in build_site(tmp_path, tmp_path / "site").read_text()
-    text = build_site(tmp_path, tmp_path / "site", "task_1").read_text()
-    assert 'const task = "task_1";' in text

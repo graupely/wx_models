@@ -135,7 +135,7 @@ def refresh(args: argparse.Namespace) -> bool:
     from wx_models.view import build_site
 
     done = (refresh_chart if args.chart else update)(args.data, args.output, args.station)
-    print(build_site(args.output, args.site, args.task).resolve())
+    print(build_site(args.output, args.site).resolve())
     if args.keep_days is not None:
         print(f"Deleted {remove_downloads(args.data, args.keep_days)} old downloads")
     return done
@@ -178,8 +178,6 @@ def build_parser() -> argparse.ArgumentParser:
     keep.add_argument("--chart", action="store_true", help="only update the airport's chart")
     keep.add_argument("--keep-days", type=parse_count, metavar="DAYS",
                       help="delete downloads saved longer ago than this (default: keep them all)")
-    keep.add_argument("--task", metavar="ID",
-                      help="scheduled task that a refresh button on the page starts, on claude.ai")
     keep.set_defaults(command=refresh)
     return parser
 

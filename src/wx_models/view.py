@@ -42,9 +42,7 @@ def _plots(output: Path) -> list[dict]:
     ]
 
 
-def _write_page(
-    output: Path, page: Path, plots: list[dict], bundles: dict[str, str], task: str | None = None
-) -> Path:
+def _write_page(output: Path, page: Path, plots: list[dict], bundles: dict[str, str]) -> Path:
     series = next(iter(sorted(output.glob("series_*.json"))), None)
     text = (files("wx_models") / "viewer.html").read_text(encoding="utf-8")
     for name, value in {
@@ -52,7 +50,6 @@ def _write_page(
         "__BUNDLES__": bundles,
         "__FORECAST__": _read_json(output / "forecast.json"),
         "__SERIES__": series and _read_json(series),
-        "__TASK__": task,
     }.items():
         text = text.replace(name, json.dumps(value, separators=(",", ":")).replace("</", "<\\/"))
     page.write_text(text, encoding="utf-8")
@@ -77,12 +74,11 @@ def _bundle_name(plot: dict, run: str | None) -> str:
     return f"past_{kind}_{plot['valid']}_{length}"
 
 
-def build_site(output: Path, site: Path, task: str | None = None) -> Path:
+def build_site(output: Path, site: Path) -> Path:
     """Write the page and its maps to *site* in few files, to be put on the web.
 
     Each bundle is a JSON file of WebP images in base64. Pressure and freezing lines
-    are kept apart, as they are only needed once they are switched on. If the page is a
-    claude.ai artifact, its refresh button starts the scheduled task with the ID *task*.
+    are kept apart, as they are only needed once they are switched on.
     """
     from PIL import Image
 
@@ -114,4 +110,4 @@ def build_site(output: Path, site: Path, task: str | None = None) -> Path:
             packed[image] = base64.b64encode(buffer.getvalue()).decode()
         path.write_text(json.dumps(packed))
     bundles = {image: name for name, images in contents.items() for image in images}
-    return _write_page(output, site / "index.html", plots, bundles, task)
+    return _write_page(output, site / "index.html", plots, bundles)
