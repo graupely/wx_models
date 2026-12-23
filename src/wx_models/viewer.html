@@ -405,7 +405,7 @@ function drawAirport() {
     return node;
   };
   const panels = [
-    ["Temperature, °F", ["temp"], 10], ["Wind, mph (thin line: gusts)", ["wind", "gust"], 10],
+    ["Temperature, °F", ["temp"], 10], ["Wind, mph (dashed: gusts)", ["wind", "gust"], 10],
     ["Precipitation in each hour, inches", ["precip"], 0.05],
   ];
   el("charts").replaceChildren(...panels.flatMap(([title, fields, unit]) => {
@@ -439,7 +439,7 @@ function drawAirport() {
         before = row.ms >= start ? row : null;
       }
       svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${key})`, "stroke-linejoin": "round",
-        "stroke-linecap": "round", "stroke-width": field === "gust" ? 1 : 2 }));
+        "stroke-linecap": "round", "stroke-width": field === "gust" ? 1.5 : 2, "stroke-dasharray": field === "gust" ? "4 4" : "none" }));
     }
     const cursor = svgNode("line", { class: "cursor", x1: x(picked), x2: x(picked), y1: 8, y2: height - 22, stroke: "var(--quiet)" });
     svg.append(cursor);
