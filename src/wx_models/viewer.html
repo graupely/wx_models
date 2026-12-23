@@ -30,6 +30,8 @@ main { display: grid; gap: 12px; padding: 12px 16px;
 .map button:focus-visible { outline-offset: -3px }
 #overlays { padding: 10px 16px 0 }
 #key { margin: 0; padding: 10px 16px 0; font-size: 14px }
+#key summary { cursor: pointer; min-height: 32px }
+#key p { margin: 0 0 8px }
 .map button { position: relative }
 .map img + img { position: absolute; inset: 0; background: none }
 img { display: block; width: 100%; height: auto; background: #fff }
@@ -62,13 +64,16 @@ main p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
   </fieldset>
 </header>
 <fieldset id="overlays" aria-label="Drawn on the maps"></fieldset>
-<p id="key">Tap a map to enlarge it. <span id="stations">Stations, where drawn: ● rain, ★ snow,
-◆ freezing rain, ▲ ice pellets. Small grey dots reported none of these.</span>
-<span id="key-pressure">Pressure: the model's sea level pressure every 4 mb.</span>
-<span id="key-freezing">Freezing: the model's 0°C lines, solid green at 2 m and dashed pink at 850 mb, which is
-left out where the ground is higher.</span>
-<span id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
-Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</span></p>
+<details id="key">
+<summary>Tap a map to enlarge it. Tap here for the key.</summary>
+<p id="stations">Stations, where drawn: ● rain, ★ snow, ◆ freezing rain, ▲ ice pellets. Small grey dots
+reported none of these.</p>
+<p id="key-pressure">Pressure: the model's sea level pressure, every 4 mb.</p>
+<p id="key-freezing">Freezing: the model's 0°C lines, solid green at 2 m and dashed pink at 850 mb. The pink line
+is left out where the ground is above 850 mb.</p>
+<p id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
+Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</p>
+</details>
 <main id="maps"></main>
 <script>
 {
