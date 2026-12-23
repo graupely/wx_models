@@ -2,8 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from wx_models import cli
-from wx_models.asos import IEM_URL
+from wx_models import asos, cli
 from wx_models.models import MODELS
 from wx_models.mrms import file_url
 
@@ -51,8 +50,8 @@ def test_download_carries_on_after_a_failure(tmp_path, requests_mock, capsys):
     assert capsys.readouterr().err.count("Skipped: 404") == 2
 
 
-def test_asos_error_page_is_not_a_failure(tmp_path, requests_mock, capsys):
-    requests_mock.get(IEM_URL, text="ERROR: try again")
+def test_missing_asos_is_not_a_failure(tmp_path, requests_mock, capsys):
+    requests_mock.get(f"{asos.BASE_URL}/doc/ghcnh-station-list.csv", status_code=503)
     (tmp_path / "gfs_ptype_20260228_12z_f006.grib2").touch()
     options = ("--fxx", "6", "--product", "ptype", "--model", "gfs")
     assert run("download", tmp_path, *options) == 0

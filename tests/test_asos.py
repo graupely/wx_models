@@ -1,41 +1,106 @@
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
-import requests
 
-from wx_models.asos import IEM_URL, download, parse_reports, read
+from wx_models import asos
 
-VALID = datetime(2026, 2, 28, 19, tzinfo=timezone.utc)
-CSV = """station,valid,lon,lat,wxcodes
-BOU,2026-02-28 18:45,-105.0,40.0,-SN
-BOU,2026-02-28 18:55,-105.0,40.0,M
-DEN,2026-02-28 19:10,-104.6,39.8,-FZRAPL
-OLD,2026-02-28 18:30,-104.0,39.0,RA
+VALID = datetime(2026, 2, 28, 18, tzinfo=timezone.utc)
+STATIONS = """GHCN_ID,LATITUDE,LONGITUDE,ELEVATION,STATE,NAME,GSN,(US)HCN_(US)CRN,WMO_ID,ICAO,ISO_CODE
+USW1,40.0,-105.0,1,CO,ONE,,,,KONE,US
+USW2,41.0,-105.0,1,CO,TWO,,,,KTWO,US
+USW3,41.0,-105.0,1,CO,NO ICAO,,,,,US
+USW4,61.0,-150.0,1,AK,ALASKA,,,,PAAA,US
 """
 
 
-def test_download_and_read(tmp_path, requests_mock):
-    requests_mock.get(IEM_URL, text=CSV)
-    path = download(VALID, tmp_path, states=["CO", "WY"])
-    assert len(parse_reports(path.read_text())) == 8
-    stations = read(VALID, tmp_path).set_index("station")
-    assert set(stations.index) == {"BOU", "DEN"}
-    # The closest report has no weather, so the earlier snow must not fill it in.
-    assert stations.loc["BOU", "types"] == frozenset()
-    assert stations.loc["DEN", "types"] == {"Freezing Rain", "Ice Pellets"}
+def row(time, remark=""):
+    return f"USW1|ONE|{time:%Y-%m-%dT%H:%M:%S}|2026|{remark}|||||"
 
 
-def test_error_text_is_not_treated_as_no_data():
-    with pytest.raises(ValueError, match="Unexpected ASOS response"):
-        parse_reports("ERROR: try again")
+def yearly_file(hours, metars=None):
+    """Build an archive file with a row every 10 minutes from the start of the year."""
+    metars = metars or {}
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    times = [start + timedelta(minutes=10 * i) for i in range(hours * 6)]
+    lines = ["STATION|Station_name|DATE", *(row(t, metars.get(t, "")) for t in times)]
+    return ("\n".join(lines) + "\n").encode()
 
 
-def test_download_retries(tmp_path, requests_mock, monkeypatch):
-    monkeypatch.setattr("time.sleep", lambda seconds: None)
-    requests_mock.get(IEM_URL, [{"status_code": 503}, {"text": CSV}])
-    download(VALID, tmp_path, states=["CO"])
-    assert requests_mock.call_count == 2
+@pytest.fixture
+def serve(requests_mock):
+    """Serve files the way S3 does, honouring byte ranges."""
 
-    requests_mock.get(IEM_URL, status_code=503)
-    with pytest.raises(requests.HTTPError):
-        download(VALID, tmp_path / "other", states=["CO"])
+    def add(url, content):
+        def answer(request, context):
+            first, last = map(int, re.findall(r"\d+", request.headers["Range"]))
+            context.status_code = 206
+            context.headers["Content-Range"] = f"bytes {first}-{last}/{len(content)}"
+            return content[first : last + 1]
+
+        requests_mock.get(url, content=answer)
+
+    requests_mock.get(f"{asos.BASE_URL}/doc/ghcnh-station-list.csv", text=STATIONS)
+    return add
+
+
+@pytest.mark.parametrize("chunk", [150, 997, 10**7])
+@pytest.mark.parametrize("hour", [0, 1, 700, 1390])
+def test_rows_between_finds_every_row(serve, monkeypatch, chunk, hour):
+    monkeypatch.setattr(asos, "CHUNK", chunk)
+    serve("https://example.com/file", yearly_file(1400))
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(hours=hour)
+    end = start + timedelta(minutes=40)
+    rows = asos.rows_between(asos.requests.Session(), "https://example.com/file", start, end)
+    expected = [row(start + timedelta(minutes=10 * i)).encode() for i in range(5)]
+    assert rows == expected
+
+
+def test_rows_between_when_the_file_stops_early(serve):
+    serve("https://example.com/file", yearly_file(24))
+    session = asos.requests.Session()
+    assert asos.rows_between(session, "https://example.com/file", VALID, VALID) is None
+
+
+@pytest.mark.parametrize(
+    ("metar", "expected"),
+    [
+        ("KONE 281753Z 00000KT 2SM -RASN OVC010 01/00 A2990 RMK AO2 P0001", {"Rain", "Snow"}),
+        ("KONE 281753Z AUTO 00000KT 10SM CLR 01/00 A2990 RMK AO2", set()),
+        ("KONE 281753Z 00000KT 10SM CLR 01/00 A2990 RMK AO2 SNB15 $", set()),
+        ("KONE 281753Z AUTO 00000KT 10SM CLR 01/00 A2990 RMK AO1", None),
+        ("KONE 281753Z AUTO 00000KT 10SM CLR 01/00 A2990 RMK AO2 PWINO $", None),
+        ("KONE 281753Z 00000KT 5SM RA OVC010 01/00 A2990 RMK AO2 FZRANO=", None),
+        ("KONE 281753Z 00000KT 10SM CLR 01/00 A2990", None),
+    ],
+)
+def test_types_in_metar(metar, expected):
+    assert asos.types_in_metar(metar) == expected
+
+
+def test_download_and_read(serve, requests_mock, tmp_path):
+    metars = {
+        VALID - timedelta(minutes=30): "KONE 281730Z RA RMK AO2",
+        VALID - timedelta(minutes=20): "KONE 281740Z RA RMK AO2",
+        VALID: "MET45METAR KONE 281800Z -SN RMK AO2",
+        VALID + timedelta(minutes=10): "72565 32966 62011 10039",
+    }
+    serve(asos._file_url("USW1", 2026), yearly_file(1412, metars))
+    requests_mock.get(asos._file_url("USW2", 2026), status_code=404)
+
+    path = asos.download(VALID, tmp_path)
+    assert path.read_text().splitlines()[1:] == [
+        "KONE,2026-02-28T17:40:00+00:00,40.0,-105.0,KONE 281740Z RA RMK AO2",
+        "KONE,2026-02-28T18:00:00+00:00,40.0,-105.0,KONE 281800Z -SN RMK AO2",
+    ]
+    stations = asos.read(VALID, tmp_path)
+    assert stations["station"].tolist() == ["KONE"]
+    assert stations["types"].tolist() == [{"Snow"}]
+
+
+def test_download_before_the_archive_catches_up(serve, tmp_path):
+    for station in ("USW1", "USW2"):
+        serve(asos._file_url(station, 2026), yearly_file(24))
+    with pytest.raises(ValueError, match="does not reach 2026-02-28 18 UTC yet"):
+        asos.download(VALID, tmp_path)
+    assert not list(tmp_path.iterdir())

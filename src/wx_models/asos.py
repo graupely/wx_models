@@ -1,87 +1,160 @@
-"""Read ASOS present weather from the Iowa Environmental Mesonet."""
+"""Read ASOS reports from NOAA's hourly archive (GHCNh) on AWS.
+
+The archive holds the original METAR text. It runs a few days behind.
+"""
 
 from __future__ import annotations
 
+import csv
 import io
-import time
-from collections.abc import Iterable
-from datetime import datetime, timedelta
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from wx_models.categories import decode_metar
 from wx_models.files import existing, save
 
-IEM_URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
-CONUS_STATES = [
+BASE_URL = "https://noaa-ghcnh-pds.s3.amazonaws.com/hourly"
+CONUS_STATES = {
     "AL", "AR", "AZ", "CA", "CO", "CT", "DE", "FL", "GA", "IA", "ID", "IL",
     "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT",
     "NC", "ND", "NE", "NH", "NJ", "NM", "NV", "NY", "OH", "OK", "OR", "PA",
     "RI", "SC", "SD", "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY",
-]
+}
 WINDOW = timedelta(minutes=20)
-COLUMNS = ["station", "valid", "lat", "lon", "types"]
+CHUNK = 64 * 1024
+WORKERS = 32
+HEADER = ["station", "valid", "lat", "lon", "metar"]
+
+_METAR = re.compile(r"\b[A-Z][A-Z0-9]{3} \d{6}Z .*")
+# Remarks saying that the precipitation type or freezing rain sensor is not working.
+_SENSOR_OUT = {"PWINO", "FZRANO"}
 
 
-def parse_reports(text: str) -> pd.DataFrame:
-    """Parse an IEM CSV response, decoding the weather codes into sets of types."""
-    lines = [line for line in text.splitlines() if line and not line.startswith("#")]
-    if not lines or not lines[0].startswith("station,"):
-        raise ValueError(f"Unexpected ASOS response: {text[:200]!r}")
-    table = pd.read_csv(io.StringIO("\n".join(lines)), dtype=str, keep_default_na=False)
-    table["valid"] = pd.to_datetime(table["valid"], utc=True, errors="coerce")
-    for column in ("lat", "lon"):
-        table[column] = pd.to_numeric(table[column], errors="coerce")
-    table["types"] = [decode_metar(codes) for codes in table["wxcodes"]]
-    return table.dropna(subset=["valid", "lat", "lon"])[COLUMNS].reset_index(drop=True)
+def parse_stations(text: str) -> list[dict[str, str]]:
+    """Return the stations in the lower 48 states that send METARs."""
+    return [
+        row
+        for row in csv.DictReader(io.StringIO(text))
+        if row["ISO_CODE"] == "US" and row["ICAO"] and row["STATE"] in CONUS_STATES
+    ]
 
 
-def _get(params: dict) -> str:
-    for wait in (3, 10, None):
-        try:
-            response = requests.get(IEM_URL, params=params, timeout=90)
-            response.raise_for_status()
-            return response.text
-        except requests.RequestException:
-            if wait is None:
-                raise
-            time.sleep(wait)
+def types_in_metar(metar: str) -> frozenset[str] | None:
+    """Return the precipitation types in a METAR, or None if the station can't tell.
+
+    Only stations marked AO2 have a sensor that tells rain from snow. Without one,
+    a report with no weather does not mean that it was dry.
+    """
+    body, _, remarks = metar.partition(" RMK ")
+    remarks = set(remarks.replace("$", " ").replace("=", " ").split())
+    if "AO2" not in remarks or remarks & _SENSOR_OUT:
+        return None
+    return decode_metar(body)
+
+
+def _file_url(station: str, year: int) -> str:
+    return f"{BASE_URL}/access/by-year/{year}/psv/GHCNh_{station}_{year}.psv"
+
+
+def _time(line: bytes) -> datetime:
+    return datetime.fromisoformat(line.split(b"|", 3)[2].decode()).replace(tzinfo=timezone.utc)
+
+
+def _read_chunk(session: requests.Session, url: str, first: int) -> tuple[list[bytes], int, int]:
+    """Return the whole rows in one chunk, where the next chunk starts, and the file size."""
+    headers = {"Range": f"bytes={first}-{first + CHUNK - 1}"}
+    response = session.get(url, headers=headers, timeout=60)
+    response.raise_for_status()
+    size = int(response.headers["Content-Range"].rpartition("/")[2])
+    # The first line is the header or was cut. The last is empty or was cut.
+    _, *rows, cut = response.content.split(b"\n")
+    # Start at the newline before the cut line, so that the next chunk has all of it.
+    return rows, first + len(response.content) - len(cut) - 1, size
+
+
+def rows_between(
+    session: requests.Session, url: str, start: datetime, end: datetime
+) -> list[bytes] | None:
+    """Return a yearly file's rows in a time range, or None if it stops before *end*.
+
+    A file can be 50 MB, and its rows are in time order, so this searches for the
+    right place instead of downloading all of it.
+    """
+    low = 0
+    _, _, high = _read_chunk(session, url, low)
+    while high - low > CHUNK:
+        middle = (low + high) // 2
+        rows, _, _ = _read_chunk(session, url, middle)
+        if rows and _time(rows[0]) < start:
+            low = middle
+        else:
+            high = middle
+
+    found = []
+    while True:
+        rows, following, size = _read_chunk(session, url, low)
+        for row in rows:
+            if _time(row) > end:
+                return found
+            if _time(row) >= start:
+                found.append(row)
+        if low + CHUNK >= size:
+            return None
+        low = following
+
+
+def _station_reports(
+    session: requests.Session, station: dict[str, str], valid: datetime
+) -> list[tuple] | None:
+    """Return a station's METARs near one time, or None if its file stops too early."""
+    url = _file_url(station["GHCN_ID"], valid.year)
+    try:
+        rows = rows_between(session, url, valid - WINDOW, valid + WINDOW)
+    except requests.HTTPError as error:
+        if error.response.status_code == 404:  # no reports that year
+            return []
+        raise
+    if rows is None:
+        return None
+    metars = [(_time(row), _METAR.search(row.decode(errors="replace"))) for row in rows]
+    return [
+        (station["ICAO"], time.isoformat(), station["LATITUDE"], station["LONGITUDE"],
+         match[0].split("|")[0])
+        for time, match in metars
+        if match
+    ]
 
 
 def _path(data: Path, valid: datetime) -> Path:
     return data / f"asos_{valid:%Y%m%d_%H}z.csv"
 
 
-def download(valid: datetime, data: Path, states: Iterable[str] = CONUS_STATES) -> Path:
-    """Save all reports near one valid time. A failed state raises an error."""
+def download(valid: datetime, data: Path) -> Path:
+    """Save the METARs near one valid time."""
     path = _path(data, valid)
     if path.exists():
         return path
-    lines = []
-    for state in states:
-        params = {
-            "network": f"{state}_ASOS",
-            "data": "wxcodes",
-            "latlon": "yes",
-            "format": "onlycomma",
-            "tz": "UTC",
-            "missing": "M",
-        }
-        for suffix, when in (("1", valid - WINDOW), ("2", valid + WINDOW)):
-            params |= {
-                f"year{suffix}": when.year,
-                f"month{suffix}": when.month,
-                f"day{suffix}": when.day,
-                f"hour{suffix}": when.hour,
-                f"minute{suffix}": when.minute,
-            }
-        text = _get(params)
-        parse_reports(text)  # raises if the site sent an error page
-        header, *rows = text.strip().splitlines()
-        lines += rows if lines else [header, *rows]
-    return save(path, ("\n".join(lines) + "\n").encode())
+    with requests.Session() as session, ThreadPoolExecutor(WORKERS) as pool:
+        retries = HTTPAdapter(max_retries=Retry(3, backoff_factor=1), pool_maxsize=WORKERS)
+        session.mount("https://", retries)
+        response = session.get(f"{BASE_URL}/doc/ghcnh-station-list.csv", timeout=60)
+        response.raise_for_status()
+        stations = parse_stations(response.text)
+        results = list(pool.map(lambda station: _station_reports(session, station, valid), stations))
+    # A few files stop early because the station closed. Most do when the time is too recent.
+    if results.count(None) > len(results) / 2:
+        raise ValueError(f"NOAA's ASOS archive does not reach {valid:%Y-%m-%d %H} UTC yet")
+    reports = [report for result in results if result for report in result]
+    text = io.StringIO()
+    csv.writer(text).writerows([HEADER, *reports])
+    return save(path, text.getvalue().encode())
 
 
 def available(valid: datetime, data: Path) -> bool:
@@ -89,11 +162,10 @@ def available(valid: datetime, data: Path) -> bool:
 
 
 def read(valid: datetime, data: Path) -> pd.DataFrame:
-    """Return each station's report closest to the valid time."""
-    return nearest_reports(parse_reports(existing(_path(data, valid)).read_text()), valid)
-
-
-def nearest_reports(reports: pd.DataFrame, valid: datetime) -> pd.DataFrame:
-    offset = (reports["valid"] - valid).abs()
-    order = offset[offset <= WINDOW].sort_values(kind="stable").index
-    return reports.loc[order].drop_duplicates("station").reset_index(drop=True)
+    """Return the report closest to the valid time from each station that can tell types."""
+    reports = pd.read_csv(existing(_path(data, valid)), dtype={"station": str, "metar": str})
+    reports["valid"] = pd.to_datetime(reports["valid"], utc=True)
+    reports["types"] = [types_in_metar(metar) for metar in reports["metar"]]
+    order = (reports["valid"] - valid).abs().sort_values(kind="stable").index
+    nearest = reports.loc[order].drop_duplicates("station")
+    return nearest[nearest["types"].notna()].reset_index(drop=True)

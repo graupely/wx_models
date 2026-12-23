@@ -10,7 +10,7 @@ from wx_models.plot import plot_accum, plot_ptype
 VALID = datetime(2026, 2, 28, 18, tzinfo=timezone.utc)
 LATS = np.arange(60.0, 9.0, -10)
 LONS = np.arange(220.0, 311.0, 10)
-HEADER = "station,valid,lon,lat,wxcodes\n"
+HEADER = "station,valid,lat,lon,metar\n"
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +37,14 @@ def test_plot_ptype_without_asos(ptype_data):
 
 @pytest.mark.parametrize(
     ("reports", "hits"),
-    [("", 0), ("AAA,2026-02-28 17:55,-100.0,40.0,-SN\nBBB,2026-02-28 17:55,-100.0,30.0,M\n", 1)],
+    [
+        ("", 0),
+        (
+            ("KAAA,2026-02-28T17:55:00+00:00,40,-100,KAAA 281755Z -SN RMK AO2\n"
+             "KBBB,2026-02-28T17:55:00+00:00,30,-100,KBBB 281755Z CLR RMK AO2\n"),
+            1,
+        ),
+    ],
 )
 def test_plot_ptype_with_asos(ptype_data, reports, hits):
     (ptype_data / "asos_20260228_18z.csv").write_text(HEADER + reports)
