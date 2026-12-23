@@ -24,7 +24,7 @@ def test_no_plots(tmp_path):
 
 
 def test_page_lists_overlays_with_their_map(tmp_path):
-    names = ("ptype_gfs_20260228_18z_f006", "accum_mrms_20260228_18z_01h")
+    names = ("ptype_gfs_20260228_18z_f006", "accum_mrms_20260228_18z_f001")
     for name in (
         f"{names[0]}.png",
         f"{names[0]}_fronts.png",
@@ -34,7 +34,7 @@ def test_page_lists_overlays_with_their_map(tmp_path):
         (tmp_path / name).touch()
     text = build_page(tmp_path).read_text()
     assert '"overlays":{"fronts":"ptype_gfs_20260228_18z_f006_fronts.png"}' in text
-    assert '"overlays":{"clouds":"accum_mrms_20260228_18z_01h_clouds.png"}' in text
+    assert '"overlays":{"clouds":"accum_mrms_20260228_18z_f001_clouds.png"}' in text
     assert text.count('"product":"ptype"') == 1
 
 
