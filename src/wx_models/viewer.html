@@ -362,7 +362,7 @@ const degrees = row => row?.temp == null ? "–" : `${Math.round(row.temp)}°F`;
 const inches = value => value == null ? "–" : value > 0 && value < 0.01 ? "<0.01 in" : `${value.toFixed(2)} in`;
 let start, end, now, picked;
 if (airport) {
-  now = airport.now * 1000; start = now - 24 * HOUR; end = now + 48 * HOUR; picked = now;
+  now = airport.now * 1000; start = now - 24 * HOUR; end = now + 48 * HOUR; picked = Math.round(now / HOUR) * HOUR;
   for (const rows of Object.values(airport.series)) for (const row of rows) row.ms = row.time * 1000;
 }
 const inRange = key => airport.series[key].filter(row => row.ms >= start - HOUR && row.ms <= end);
