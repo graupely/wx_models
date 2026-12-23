@@ -18,7 +18,7 @@ from matplotlib.figure import Figure
 from matplotlib.image import imsave
 from matplotlib.patches import Patch
 
-from wx_models import asos, models, mrms, wpc
+from wx_models import asos, models, mrms, satellite, wpc
 from wx_models.categories import CATEGORIES, DISPLAY_PRIORITY, dominant
 from wx_models.clock import label
 from wx_models.models import MODELS
@@ -77,6 +77,10 @@ ACCUM_COLORS = [
 ]  # fmt: skip
 # Field -> (contour levels, colour, line style, width)
 FREEZING_LINES = {"2 m": ([0], "#00802b", "solid", 1.4), "850 mb": ([0], "#d0108c", "dashed", 1.4)}
+# Clouds go from faint to white between these temperatures in Celsius, over darker ground.
+CLOUD_RANGE = (10, -50)
+CLOUD_STEPS = 14
+GROUND_SHADE = np.array([0.16, 0.19, 0.24, 0.62])  # red, green, blue, opacity
 HALO = [effects.withStroke(linewidth=2.5, foreground="white")]
 
 
@@ -88,6 +92,12 @@ def _map(title: str, region: Region):
     # Neutral land and sea, so light blue snow and light amounts stand out.
     ax.add_feature(cfeature.LAND, facecolor="#f7f5f0", zorder=0)
     ax.add_feature(cfeature.OCEAN, facecolor="#e4e4e4", zorder=0)
+    _draw_places(ax, region)
+    ax.set_title(title, fontsize=13, fontweight="bold")
+    return fig, ax
+
+
+def _draw_places(ax, region: Region) -> None:
     ax.add_feature(cfeature.STATES, linewidth=region.state_width, edgecolor="#777777", zorder=5)
     ax.add_feature(cfeature.BORDERS, linewidth=0.6, edgecolor="#333333", zorder=5)
     ax.add_feature(cfeature.COASTLINE, linewidth=0.6, zorder=5)
@@ -98,8 +108,6 @@ def _map(title: str, region: Region):
         ax.plot(lon, lat, "s", color="black", markersize=3, transform=PLATE, zorder=9)
         ax.annotate(name, region.projection.transform_point(lon, lat, PLATE), (4, 3),
                     textcoords="offset points", fontsize=8, path_effects=HALO, zorder=9)  # fmt: skip
-    ax.set_title(title, fontsize=13, fontweight="bold")
-    return fig, ax
 
 
 def _crop(region: Region, lats: np.ndarray, lons: np.ndarray, *fields: np.ndarray) -> list:
@@ -235,6 +243,33 @@ def _save_fronts(fig: Figure, base: Path, valid: datetime, data: Path) -> None:
         _save_overlay(fig, base, "fronts", lambda ax: _draw_fronts(ax, analysis, when))
 
 
+def _draw_clouds(
+    ax, region: Region, valid: datetime, data: Path, covered: Callable[..., np.ndarray]
+) -> None:
+    """Shade the ground and whiten the clouds, except where *covered* says there is colour."""
+    west, east, south, north = ax.get_extent()
+    box = ax.get_window_extent()
+    columns, rows = round(box.width), round(box.height)
+    x = west + (np.arange(columns) + 0.5) * (east - west) / columns
+    y = north - (np.arange(rows) + 0.5) * (north - south) / rows
+    places = PLATE.transform_points(ax.projection, *np.meshgrid(x, y))
+    lons, lats = places[..., 0], places[..., 1]
+    temperatures, when = satellite.read(valid, data, lats, lons)
+
+    warm, cold = CLOUD_RANGE
+    # A few steps are enough to see, and keep the image small.
+    steps = np.round(np.clip((warm - temperatures) / (warm - cold), 0, 1) * CLOUD_STEPS)
+    white = np.where(np.isfinite(temperatures), 0.25 + 0.75 * steps / CLOUD_STEPS, 0)
+    image = GROUND_SHADE + white[..., None] * (1 - GROUND_SHADE)
+    image[covered(lats, lons) | np.isnan(temperatures)] = 0
+    ax.imshow(image, extent=(west, east, south, north), transform=ax.projection,
+              interpolation="nearest", zorder=1)  # fmt: skip
+    _draw_places(ax, region)
+    ax.set_extent((west, east, south, north), crs=ax.projection)
+    ax.text(0.01, 0.02, f"Clouds: {satellite.name(valid)} infrared, {label(when, minutes=True)}",
+            transform=ax.transAxes, fontsize=9, path_effects=HALO, zorder=10)  # fmt: skip
+
+
 def plot_ptype(
     model: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
 ) -> Path:
@@ -301,7 +336,11 @@ def plot_ptype(
 def plot_accum(
     source: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
 ) -> Path:
-    """Map precipitation over the *fxx* hours before *valid*, from a model or MRMS."""
+    """Map precipitation over the *fxx* hours before *valid*, from a model or MRMS.
+
+    If a satellite scan was downloaded, its clouds are saved with MRMS maps as a separate
+    see-through image that leaves the precipitation clear.
+    """
     if source == "mrms":
         lats, lons, precip = mrms.read_accum(valid, fxx, data)
         subtitle = "MRMS analysis"
@@ -334,5 +373,20 @@ def plot_accum(
     )
     colorbar.ax.tick_params(labelsize=9)
     path = _save(fig, output, "accum", source, valid, fxx, region)
+    if source == "mrms" and satellite.available(valid, data):
+        # The analysis is on a regular grid, so its cells can be looked up.
+        north, west = lats[0, 0], lons[0, 0]
+        dy, dx = lats[1, 0] - north, lons[0, 1] - west
+
+        def covered(lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
+            rows, columns = np.rint((lats - north) / dy), np.rint((lons - west) / dx)
+            ny, nx = precip.shape
+            inside = (rows >= 0) & (rows < ny) & (columns >= 0) & (columns < nx)
+            at = np.where(inside, rows, 0).astype(int), np.where(inside, columns, 0).astype(int)
+            return inside & (precip[at] >= ACCUM_LEVELS[0])
+
+        _save_overlay(
+            fig, path, "clouds", lambda ax: _draw_clouds(ax, area, valid, data, covered)
+        )
     _save_fronts(fig, path, valid, data)
     return path

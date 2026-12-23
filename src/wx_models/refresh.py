@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from wx_models import asos, clock, models, mrms, station, wpc
+from wx_models import asos, clock, models, mrms, satellite, station, wpc
 from wx_models.files import save
 from wx_models.view import PLOT_NAME
 
@@ -21,7 +21,7 @@ PAST_LENGTHS = (6, 12, 18, 24, 36, 48, 72, 96, 120, 168, 240)
 # These end between the 6-hourly times, so they are chosen by when they start.
 SHORT_LENGTHS = (1, 3)
 PLOT_WORKERS = 4
-DOWNLOAD_NAME = re.compile(r"(hrrr|gfs|mrms)_[a-z]+_\d{8}_|(asos|wpc)_\d{8}_")
+DOWNLOAD_NAME = re.compile(r"(hrrr|gfs|mrms)_[a-z]+_\d{8}_|(asos|wpc)_\d{8}_|goes_[a-z]+_\d{8}_")
 # product, source, valid time, forecast length, region
 Map = tuple[str, str, datetime, int, str]
 
@@ -72,7 +72,8 @@ def _finished(output: Path, item: Map) -> bool:
     fronts = path.with_name(f"{path.stem}_fronts.png")
     stations = item[0] == "accum" or whole.with_suffix(".csv").exists()
     lines = item[0] == "accum" or path.with_name(f"{path.stem}_pressure.png").exists()
-    return path.exists() and fronts.exists() and stations and lines
+    clouds = item[1] != "mrms" or path.with_name(f"{path.stem}_clouds.png").exists()
+    return path.exists() and fronts.exists() and stations and lines and clouds
 
 
 def _plot(item: Map, data: Path, output: Path) -> None:
@@ -111,6 +112,7 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     for valid in past_times:
         done.append(_try(partial(wpc.download, valid, data)))
         done.append(_try(partial(asos.download, valid, data)))
+        done.append(_try(partial(satellite.download, valid, data)))
 
     with ProcessPoolExecutor(PLOT_WORKERS) as pool:
         futures = [pool.submit(_plot, item, data, output) for item in todo]

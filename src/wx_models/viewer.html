@@ -100,6 +100,9 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <p id="key-stations">Stations: ● rain, ★ snow, ◆ freezing rain, ▲ ice pellets. Small grey dots reported none of
     these. POD is the share of reports the model caught, FAR is the share of its forecasts with no matching report,
     and n is the number of reports. They are for the whole country.</p>
+    <p id="key-clouds">Clouds: a GOES satellite's infrared view at the end of the period, so rain that fell hours
+    before may be where the clouds have left. The whiter a cloud, the colder and higher its top. High clouds can show
+    several miles from where they are, as the satellite sees the U.S. at an angle.</p>
     <p id="key-pressure">Pressure: the model's sea level pressure, every 4 mb, or every 2 mb for Colorado.</p>
     <p id="key-freezing">Freezing: the model's 0°C lines, solid green at 2 m and dashed pink at 850 mb. The pink line
     is left out where the ground is above 850 mb, which is most of Colorado.</p>
@@ -131,7 +134,7 @@ const names = {
   place: { us: "U.S.", colorado: "Colorado" },
   product: { accum: "Total", ptype: "Type" },
   source: { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" },
-  overlays: { pressure: "Pressure", freezing: "Freezing", fronts: "Fronts" },
+  overlays: { clouds: "Clouds", pressure: "Pressure", freezing: "Freezing", fronts: "Fronts" },
 };
 const el = id => document.getElementById(id);
 const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
@@ -152,7 +155,7 @@ for (const p of plots) {
 }
 const views = Object.keys(names.view).filter(key =>
   key === "airport" ? airport : plots.some(p => p.view === key));
-const drawn = new Set(["fronts"]), hidden = new Set(), large = new Set();
+const drawn = new Set(["clouds", "fronts"]), hidden = new Set(), large = new Set();
 const state = { view: views[0], place: "us", product: "accum" };
 // A new version reloads the page, so remember what was being looked at.
 const memory = {

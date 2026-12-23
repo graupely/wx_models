@@ -10,10 +10,11 @@ MOUNTAIN = ZoneInfo("America/Denver")
 MAP_HOURS = (6, 9, 12, 15, 18, 21)
 
 
-def label(when: datetime) -> str:
-    """Write a time such as ``5 PM MST Tue Dec 22``."""
+def label(when: datetime, minutes: bool = False) -> str:
+    """Write a time such as ``5 PM MST Tue Dec 22``, or ``5:01 PM`` with *minutes*."""
     local = when.astimezone(MOUNTAIN)
-    return f"{local:%I %p %Z %a %b} {local.day}".lstrip("0")
+    clock = f"{local:%I:%M}" if minutes else f"{local:%I}"
+    return f"{clock} {local:%p %Z %a %b} {local.day}".lstrip("0")
 
 
 def map_times(start: datetime, end: datetime) -> list[datetime]:

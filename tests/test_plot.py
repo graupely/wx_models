@@ -105,3 +105,28 @@ def test_data_fills_the_map(region, tmp_path, write_grib):
     inside = green[rows[0] + 2 : rows[-1] - 2, columns[0] + 2 : columns[-1] - 2]
     corners = [inside[i, j] for i in (0, -1) for j in (0, -1)]
     assert all(corners)
+
+
+def test_clouds_go_around_the_precipitation(tmp_path, write_grib, write_goes):
+    lats, lons = 42 - np.arange(600) / 100, 249 + np.arange(1000) / 100
+    rain = (lats[:, None] < 39) & (lons < 255)  # its corner is at 39 N, 105 W
+    inches = np.where(rain, 25.4, 0)
+    write_grib(tmp_path / "mrms_accum_20260228_18z_01h.grib2", {"tp": inches}, lats, lons)
+    args = ("mrms", VALID, 1, tmp_path, tmp_path / "output", "colorado")
+    path = plot_accum(*args)
+    clouds = path.with_name(f"{path.stem}_clouds.png")
+    assert not clouds.exists()
+
+    write_goes(tmp_path, VALID, cloud=(39.0, -105.0), kelvin=213.15)
+    base, pixels = imread(plot_accum(*args)), imread(clouds)
+    assert pixels.shape == base.shape[:2] + (4,)
+    green = np.isclose(base[:600, :, :3], [0, 160 / 255, 0], atol=0.01).all(axis=-1)
+    white = (pixels[:600] > 0.99).all(axis=-1)
+    assert (pixels[:600][green][:, 3] == 0).mean() > 0.97  # city names and edges aside
+    assert not white[green].any()
+    # The cloud is about 30 pixels around the rain's corner.
+    x = np.flatnonzero(green.sum(axis=0) > 50).max()
+    y = np.flatnonzero(green[:, x - 10]).min()
+    assert white[y - 15 : y + 15, x + 3 : x + 15].all()
+    assert white[y - 15 : y - 3, x - 15 : x + 15].all()
+    assert not white[[y - 60, y + 60], x + 3 : x + 15].any()

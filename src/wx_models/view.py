@@ -12,7 +12,8 @@ from pathlib import Path
 
 from wx_models.clock import MOUNTAIN
 
-OVERLAYS = ("pressure", "freezing", "fronts")
+OVERLAYS = ("clouds", "pressure", "freezing", "fronts")
+LINES = ("pressure", "freezing")  # off until they are switched on
 PLOT_NAME = re.compile(r"(ptype|accum)_([a-z]+)_(\d{8}_\d{2})z_f(\d+)(?:_(colorado))?\.png")
 # Past maps are bundled by forecast length in hours, so a phone loads about 1 MB at a time.
 LENGTHS = {"short": 12, "medium": 48, "long": 1000}
@@ -88,7 +89,8 @@ def build_site(output: Path, site: Path) -> Path:
         name = _bundle_name(plot, forecast.get("run"))
         contents.setdefault(name, []).append(plot["file"])
         for overlay, file in plot["overlays"].items():
-            contents.setdefault(name if overlay == "fronts" else f"{name}_lines", []).append(file)
+            bundle = f"{name}_lines" if overlay in LINES else name
+            contents.setdefault(bundle, []).append(file)
 
     site.mkdir(parents=True, exist_ok=True)
     for old in site.glob("*.json"):

@@ -36,6 +36,7 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.mrms, "download_accum", lambda *args: None)
     monkeypatch.setattr(module.wpc, "download", lambda *args: None)
     monkeypatch.setattr(module.asos, "download", lambda *args: None)
+    monkeypatch.setattr(module.satellite, "download", lambda *args: None)
     monkeypatch.setattr(module.station, "save_series", lambda *args: None)
     plotted = []
 
@@ -56,6 +57,7 @@ def no_downloads(monkeypatch):
             path.touch()
             path.with_name(f"{path.stem}_fronts.png").touch()
             path.with_name(f"{path.stem}_pressure.png").touch()
+            path.with_name(f"{path.stem}_clouds.png").touch()
             path.with_suffix(".csv").touch()
             return type("Done", (), {"result": staticmethod(lambda: None)})
 
@@ -101,9 +103,19 @@ def test_chart_failure_keeps_the_old_chart(tmp_path, no_downloads, monkeypatch, 
     assert not no_downloads  # maps are left alone
 
 
-@pytest.mark.parametrize("missing", ["_pressure.png", "_fronts.png", ".csv"])
-def test_a_past_map_that_lacks_something_is_made_again(missing, tmp_path, no_downloads):
-    item = ("ptype", "gfs", NOW.replace(hour=18), 6, "us")
+@pytest.mark.parametrize(
+    ("product", "source", "missing"),
+    [
+        ("ptype", "gfs", "_pressure.png"),
+        ("ptype", "gfs", "_fronts.png"),
+        ("ptype", "gfs", ".csv"),
+        ("accum", "mrms", "_clouds.png"),
+    ],
+)
+def test_a_past_map_that_lacks_something_is_made_again(
+    product, source, missing, tmp_path, no_downloads
+):
+    item = (product, source, NOW.replace(hour=18), 6, "us")
     module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
     path = map_path(tmp_path / "output", *item)
     no_downloads.clear()
@@ -115,11 +127,12 @@ def test_a_past_map_that_lacks_something_is_made_again(missing, tmp_path, no_dow
 def test_only_old_downloads_are_deleted(tmp_path):
     old = (NOW - timedelta(days=2)).timestamp()
     names = ["hrrr_point_20261221_12z_f001.grib2", "wpc_20261221_12z.txt", "asos_20261221_12z.csv"]
+    names.append("goes_mask_20261221_12z.nc")
     for name in [*names, "my_notes.csv"]:
         (tmp_path / name).touch()
         os.utime(tmp_path / name, (old, old))
     new = tmp_path / "mrms_accum_20261223_18z_06h.grib2"
     new.touch()
     os.utime(new, (NOW.timestamp(), NOW.timestamp()))
-    assert module.remove_downloads(tmp_path, 1, NOW) == 3
+    assert module.remove_downloads(tmp_path, 1, NOW) == 4
     assert {path.name for path in tmp_path.iterdir()} == {"my_notes.csv", new.name}
