@@ -1,11 +1,10 @@
-import base64
 import io
 import json
 
 import pytest
 from PIL import Image
 
-from wx_models.view import build_page, build_site
+from wx_models.view import build_page, build_site, pack, read_index
 
 
 def test_build_page(tmp_path):
@@ -46,23 +45,33 @@ def test_site_bundles_maps_by_day_and_leaves_extras_apart(tmp_path):
         Image.new("RGBA", (4, 4), (227, 26, 28, 255)).save(output / f"{name}.png")
     (output / "forecast.json").write_text('{"made": 0, "run": "20261223_12"}')
     site.mkdir()
-    (site / "old.json").touch()
+    (site / "old.bin").touch()
 
     text = build_site(output, site).read_text()
-    assert {path.stem for path in site.glob("*.json")} == {
+    assert {path.stem for path in site.glob("*.bin")} == {
         "ahead_colorado_ptype_20261223",  # still the 23rd in Colorado
         "ahead_colorado_ptype_20261223_extras",
         "past_us_accum_20261223_00_long",
     }
     assert f'"{past}.png":"past_us_accum_20261223_00_long"' in text
-    packed = json.loads((site / "ahead_colorado_ptype_20261223.json").read_text())
-    assert list(packed) == [f"{ahead}.png", f"{ahead}_fronts.png"]
-    image = Image.open(io.BytesIO(base64.b64decode(packed[f"{ahead}.png"])))
+    bundle = site / "ahead_colorado_ptype_20261223.bin"
+    index = read_index(bundle)
+    assert list(index) == [f"{ahead}.png", f"{ahead}_fronts.png"]
+    body = bundle.read_bytes()[4 + int.from_bytes(bundle.read_bytes()[:4], "little") :]
+    first, size = index[f"{ahead}.png"]
+    image = Image.open(io.BytesIO(body[first : first + size]))
     assert image.convert("RGB").getpixel((0, 0)) == (227, 26, 28)  # colours are exact
 
-    before = (site / "past_us_accum_20261223_00_long.json").stat().st_mtime_ns
+    before = (site / "past_us_accum_20261223_00_long.bin").stat().st_mtime_ns
     build_site(output, site)
-    assert (site / "past_us_accum_20261223_00_long.json").stat().st_mtime_ns == before
+    assert (site / "past_us_accum_20261223_00_long.bin").stat().st_mtime_ns == before
+
+
+def test_same_images_are_packed_once():
+    packed = pack({"a": b"one", "b": b"two", "c": b"one"})
+    assert packed.endswith(b"onetwo")
+    assert packed.count(b"one") == 1
+    assert b'"a": [0, 3], "b": [3, 3], "c": [0, 3]' in packed
 
 
 def test_page_adds_up_scores(tmp_path):

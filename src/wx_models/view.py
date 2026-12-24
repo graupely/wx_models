@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-import base64
 import io
 import json
 import re
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from pathlib import Path
 
 from wx_models import scores
 from wx_models.clock import MOUNTAIN
+from wx_models.files import save
 
+WORKERS = 4
 OVERLAYS = ("clouds", "dry", "pressure", "freezing", "fronts")
 EXTRAS = ("dry", "pressure", "freezing")  # off until they are switched on
 PLOT_NAME = re.compile(r"(ptype|accum)_([a-z]+)_(\d{8}_\d{2})z_f(\d+)(?:_(colorado))?\.png")
@@ -77,14 +79,51 @@ def _bundle_name(plot: dict, run: str | None) -> str:
     return f"past_{kind}_{plot['valid']}_{length}"
 
 
+def _webp(path: Path) -> bytes:
+    """Compress an image. Colors stay exact, as they stand for amounts and types."""
+    from PIL import Image
+
+    with Image.open(path) as picture:
+        overlay = next((name for name in OVERLAYS if path.stem.endswith(f"_{name}")), None)
+        picture = picture.convert("RGBA" if overlay else "RGB")
+        if overlay and overlay != "clouds":
+            # 16 steps are plenty for the soft edges of lines, and take a quarter less space.
+            picture.putalpha(picture.getchannel("A").point(lambda alpha: round(alpha / 17) * 17))
+        buffer = io.BytesIO()
+        picture.save(buffer, "WEBP", lossless=True, quality=60, method=2)
+    return buffer.getvalue()
+
+
+def pack(images: dict[str, bytes]) -> bytes:
+    """Put images in one file: the size of a JSON index (4 bytes), the index, the images.
+
+    The index gives where each image starts after it, and its size. Images that are the same,
+    such as the fronts for each forecast length, are only stored once.
+    """
+    index, places, body = {}, {}, b""
+    for name, image in images.items():
+        if image not in places:
+            places[image] = [len(body), len(image)]
+            body += image
+        index[name] = places[image]
+    head = json.dumps(index).encode()
+    return len(head).to_bytes(4, "little") + head + body
+
+
+def read_index(path: Path) -> dict[str, list[int]]:
+    with path.open("rb") as file:
+        return json.loads(file.read(int.from_bytes(file.read(4), "little")))
+
+
+def _write_bundle(path: Path, images: list[Path]) -> None:
+    save(path, pack({image.name: _webp(image) for image in images}))
+
+
 def build_site(output: Path, site: Path) -> Path:
     """Write the page and its maps to *site* in few files, to be put on the web.
 
-    Each bundle is a JSON file of WebP images in base64. What is
-    off at first is kept apart, as it is only needed once it is switched on.
+    What is off at first is kept apart, as it is only needed once it is switched on.
     """
-    from PIL import Image
-
     forecast = _read_json(output / "forecast.json") or {}
     plots, contents = _plots(output), {}
     for plot in plots:
@@ -95,23 +134,17 @@ def build_site(output: Path, site: Path) -> Path:
             contents.setdefault(bundle, []).append(file)
 
     site.mkdir(parents=True, exist_ok=True)
-    for old in site.glob("*.json"):
-        if old.stem not in contents:
-            old.unlink()
+    for path in site.glob("*.bin"):
+        if path.stem not in contents:
+            path.unlink()
+    old = {}
     for name, images in contents.items():
-        path = site / f"{name}.json"
+        path = site / f"{name}.bin"
         newest = max((output / image).stat().st_mtime for image in images)
-        if path.exists() and path.stat().st_mtime >= newest:
-            known = json.loads(path.read_text())
-            if list(known) == images:
-                continue
-        packed = {}
-        for image in images:
-            buffer = io.BytesIO()
-            with Image.open(output / image) as picture:
-                mode = "RGB" if image in {plot["file"] for plot in plots} else "RGBA"
-                picture.convert(mode).save(buffer, "WEBP", lossless=True, quality=60, method=2)
-            packed[image] = base64.b64encode(buffer.getvalue()).decode()
-        path.write_text(json.dumps(packed))
+        fresh = path.exists() and path.stat().st_mtime >= newest
+        if not (fresh and list(read_index(path)) == images):
+            old[path] = [output / image for image in images]
+    with ProcessPoolExecutor(WORKERS) as pool:
+        list(pool.map(_write_bundle, old, old.values()))
     bundles = {image: name for name, images in contents.items() for image in images}
     return _write_page(output, site / "index.html", plots, bundles)

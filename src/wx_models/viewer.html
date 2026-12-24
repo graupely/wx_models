@@ -229,14 +229,15 @@ function mapLengths(all) {
 // On the web, many maps come in one file. Otherwise each map is a file.
 const loading = new Map(), images = new Map();
 function load(bundle) {
-  if (!loading.has(bundle)) loading.set(bundle, fetch(`${bundle}.json`).then(r => {
+  if (!loading.has(bundle)) loading.set(bundle, fetch(`${bundle}.bin`).then(r => {
     if (!r.ok) throw new Error(r.status);
-    return r.json();
+    return r.arrayBuffer();
   }).then(packed => {
-    for (const [file, data] of Object.entries(packed)) {
-      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-      images.set(file, URL.createObjectURL(new Blob([bytes], { type: "image/webp" })));
-    }
+    // The size of the index, the index, then the images it points to.
+    const start = 4 + new DataView(packed).getUint32(0, true);
+    const index = JSON.parse(new TextDecoder().decode(packed.slice(4, start)));
+    for (const [file, [from, size]] of Object.entries(index))
+      images.set(file, URL.createObjectURL(new Blob([packed.slice(start + from, start + from + size)], { type: "image/webp" })));
   }).catch(error => { loading.delete(bundle); throw error; }));
   return loading.get(bundle);
 }
