@@ -69,16 +69,19 @@ def _try(job: Callable[[], object]) -> bool:
     return True
 
 
-def _finished(output: Path, item: Map) -> bool:
-    """Whether a past map was already made, with everything that is drawn on it."""
+def _finished(output: Path, item: Map, observed: bool) -> bool:
+    """Whether a map was already made, with everything that is drawn on it.
+
+    With *observed*, that includes fronts and stations, which forecast maps do not have.
+    """
     from wx_models.plot import map_path
 
     path = map_path(output, *item)
-    fronts = path.with_name(f"{path.stem}_fronts.png")
-    stations = item[0] == "accum" or path.with_name(f"{path.stem}_dry.png").exists()
-    lines = item[0] == "accum" or path.with_name(f"{path.stem}_pressure.png").exists()
-    clouds = item[0] == "ptype" or path.with_name(f"{path.stem}_clouds.png").exists()
-    return path.exists() and fronts.exists() and stations and lines and clouds
+    overlays = ["pressure", "freezing"] if item[0] == "ptype" else ["clouds"]
+    if observed:
+        overlays += ["fronts", "dry"] if item[0] == "ptype" else ["fronts"]
+    paths = [path, *(path.with_name(f"{path.stem}_{name}.png") for name in overlays)]
+    return all(path.exists() for path in paths)
 
 
 def _plot(item: Map, data: Path, output: Path) -> None:
@@ -98,9 +101,9 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     )
     past = maps_for(past_pairs(until), observed=True)
     ahead = maps_for(ahead_pairs(run, now), observed=False)
-    todo = [item for item in past if not _finished(output, item)]
+    todo = [item for item in past if not _finished(output, item, observed=True)]
     past_times = sorted({valid for _, _, valid, _, _ in todo})
-    todo += ahead
+    todo += [item for item in ahead if not _finished(output, item, observed=False)]
 
     jobs = {}
     for product, source, valid, fxx, _ in todo:

@@ -53,13 +53,13 @@ def test_rows_between_finds_every_row(serve, monkeypatch, chunk, hour):
     end = start + timedelta(minutes=40)
     rows = asos.rows_between(asos.requests.Session(), "https://example.com/file", start, end)
     expected = [row(start + timedelta(minutes=10 * i)).encode() for i in range(5)]
-    assert rows == expected
+    assert rows == (expected, True)
 
 
 def test_rows_between_when_the_file_stops_early(serve):
     serve("https://example.com/file", yearly_file(24))
     session = asos.requests.Session()
-    assert asos.rows_between(session, "https://example.com/file", VALID, VALID) is None
+    assert asos.rows_between(session, "https://example.com/file", VALID, VALID) == ([], False)
 
 
 @pytest.mark.parametrize(
@@ -102,6 +102,18 @@ def test_download_and_read(archive, serve, requests_mock, tmp_path):
     stations = asos.read(VALID, tmp_path)
     assert stations["station"].tolist() == ["KONE"]
     assert stations["types"].tolist() == [{"Snow"}]
+
+
+def test_midnight_at_new_year_needs_two_files(archive, serve, requests_mock, tmp_path):
+    midnight = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    late = row(midnight - timedelta(minutes=7), "KONE 312353Z -SN RMK AO2")
+    serve(asos._file_url("USW1", 2025), f"STATION|Station_name|DATE\n{late}\n".encode())
+    metars = {midnight + timedelta(minutes=10): "KONE 010010Z RA RMK AO2"}
+    serve(asos._file_url("USW1", 2026), yearly_file(24, metars))
+    for year in (2025, 2026):
+        requests_mock.get(asos._file_url("USW2", year), status_code=404)
+    asos.download(midnight, tmp_path)
+    assert asos.read(midnight, tmp_path)["types"].tolist() == [{"Snow"}]
 
 
 def test_download_before_the_archive_catches_up(archive, serve, tmp_path):

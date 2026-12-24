@@ -1,5 +1,6 @@
 import io
 import json
+import os
 
 import pytest
 from PIL import Image
@@ -65,6 +66,15 @@ def test_site_bundles_maps_by_day_and_leaves_extras_apart(tmp_path):
     before = (site / "past_us_accum_20261223_00_long.bin").stat().st_mtime_ns
     build_site(output, site)
     assert (site / "past_us_accum_20261223_00_long.bin").stat().st_mtime_ns == before
+
+
+def test_page_charts_the_airport_updated_last(tmp_path):
+    (tmp_path / "accum_hrrr_20260228_18z_f006.png").touch()
+    for age, station in enumerate(("KLMO", "KDEN")):
+        path = tmp_path / f"series_{station}.json"
+        path.write_text(json.dumps({"station": station}))
+        os.utime(path, (1000 - age, 1000 - age))
+    assert 'const airport = {"station":"KLMO"};' in build_page(tmp_path).read_text()
 
 
 def test_same_images_are_packed_once():

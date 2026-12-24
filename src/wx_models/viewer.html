@@ -347,6 +347,8 @@ for (const id of ["valid", "fxx"]) {
 const keys = { ArrowLeft: ["valid", -1], ArrowRight: ["valid", 1],
                ArrowUp: ["fxx", 1], ArrowDown: ["fxx", -1] };
 document.addEventListener("keydown", event => {
+  // With another key held down, an arrow is the browser's, such as Alt and left to go back.
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (!keys[event.key] || event.target.tagName === "SELECT" || el(`${keys[event.key][0]}-row`).hidden) return;
   event.preventDefault();
   step(...keys[event.key]);
@@ -790,9 +792,11 @@ function drawAirport() {
   const runs = key => airport.runs[key].map(run => String(new Date(run * 1000).getUTCHours()).padStart(2, "0")).join(" and ")
     + (airport.runs[key].length > 1 ? " UTC runs" : " UTC run");
   el("runs").textContent = `Updated ${dayMinute(now)}. HRRR is from the ${runs("hrrr")}, GFS from the ${runs("gfs")}.`;
-  const total = key => inRange(key).filter(row => row.ms > now).reduce((sum, row) => sum + row.precip, 0);
+  // HRRR ends before GFS, so both are added up to where the first one ends.
+  const ends = ["hrrr", "gfs"].flatMap(key => inRange(key).at(-1)?.ms ?? []), until = Math.min(end, ...ends);
+  const total = key => inRange(key).filter(row => row.ms > now && row.ms <= until).reduce((sum, row) => sum + row.precip, 0);
   el("legend").replaceChildren(...Object.keys(lines).map(key => {
-    const span = make("span", key === "observed" ? "Observed" : `${lines[key]}: ${inches(total(key))} over 2 days`);
+    const span = make("span", key === "observed" ? "Observed" : `${lines[key]}: ${inches(total(key))} over ${Math.round((until - now) / HOUR)} hours`);
     span.style.setProperty("--c", `var(--${key})`);
     return span;
   }));
