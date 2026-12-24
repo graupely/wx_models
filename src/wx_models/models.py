@@ -229,21 +229,21 @@ def _profile_files(model: str) -> list[tuple[str, str, list[int]]]:
     """List the product, address and pressure levels of the files that profiles need."""
     url = MODELS[model].url
     if model == "hrrr":
-        return [("profile", url.replace("wrfsfc", "wrfprs"), [*range(1000, 399, -25)])]
+        return [("air", url.replace("wrfsfc", "wrfprs"), [*range(1000, 399, -25)])]
     # The second GFS file has the levels that the first one leaves out.
     first = [1000, 975, 950, 925, *range(900, 399, -50)]
     second = [*range(875, 424, -50)]
-    return [("profile", url, first), ("profileb", url.replace("pgrb2.", "pgrb2b."), second)]
+    return [("air", url, first), ("airb", url.replace("pgrb2.", "pgrb2b."), second)]
 
 
 def download_profile(model: str, valid: datetime, fxx: int, data: Path) -> list[Path]:
     """Download temperature, humidity and what is in the air, from the ground to 400 mb."""
-    names = ("TMP", "RH", "CLMR", "RWMR", "SNMR", "GRLE")
-    ground = ("PRES:surface", "HGT:surface", "TMP:2 m above ground", "RH:2 m above ground")
+    names = ("TMP", "RH", "CLMR", "RWMR", "SNMR", "GRLE", "CIMIXR" if model == "hrrr" else "ICMR")
+    ground = ("PRES:surface", "HGT:surface", "TMP:2 m above ground", "DPT:2 m above ground")
     run, paths = valid - timedelta(hours=fxx), []
     for product, url, levels in _profile_files(model):
         fields = [f"{name}:{level} mb" for level in levels for name in names]
-        fields += ground if product == "profile" else ()
+        fields += ground if product == "air" else ()
         paths.append(
             _download(
                 url.format(run=run, fxx=fxx),

@@ -22,7 +22,7 @@ charts one airport. Maps that are already finished are kept, and old ones are re
 ```bash
 wx-models refresh --station KLMO   # writes the page and its maps to site/
 wx-models refresh --chart          # only updates the airport's chart
-wx-models refresh --keep-days 1    # also deletes older downloads, which are about 1 GB a day
+wx-models refresh --keep-days 1    # also deletes older downloads, which are several GB a day
 ```
 
 Each refresh also scores the forecasts of the last day. The scores are added to
@@ -104,8 +104,10 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - **Profiles at stations** are 6-hour forecasts for 00, 06, 12 and 18 UTC, shown on the Analysis
   type map. They are for stations that reported a type HRRR or GFS did not have, for those between
   -3 and 3 °C where both were right, and for the airport. Dry stations where a model had
-  precipitation have none. They use the same grid points as the scores, or the chart for the airport,
-  and pressure levels every 25 mb up to 400 mb. Heights are worked out from pressure, temperature and
+  precipitation have none. They use the same grid points as the scores. For the airport, the point is
+  picked by height as for its chart, but GFS profiles are from the 0.25 degree file, so that point is
+  not the chart's. Pressure levels are every 25 mb up to 400 mb. GFS gives relative humidity over ice
+  below -20 °C and over a mix of ice and water up to 0 °C, and the dewpoints allow for that. Heights are worked out from pressure, temperature and
   humidity, and are within about 10 m of the models' own. Each time takes about 110 MB of downloads.
 - **Weather balloon soundings** come from the National Weather Service's coded reports, for 00 and 12
   UTC. They are drawn with HRRR and GFS at the launch sites, and at the airport if a site within 60 km
