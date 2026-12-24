@@ -62,7 +62,8 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.station, "save_series", lambda *args: None)
     monkeypatch.setattr(module.scores, "update", lambda *args, **options: True)
     monkeypatch.setattr(module.profiles, "make", lambda valid, data, output, *args: module.save(
-        module.profiles.path_for(output, valid), b'{"version":2,"balloons":62}'))  # fmt: skip
+        module.profiles.path_for(output, valid),
+        f'{{"version":{module.profiles.VERSION},"balloons":62}}'.encode()))  # fmt: skip
     monkeypatch.setattr(module.balloons, "download", lambda *args: None)
     plotted = []
 

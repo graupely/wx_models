@@ -133,6 +133,7 @@ def made(tmp_path, monkeypatch):
     )  # fmt: skip
     sounding = pd.DataFrame({"pressure": [900, 850, 500], "temp": [2.0, -1, -20], "dew": [1.0, -3, -30]})
     monkeypatch.setattr(profiles.balloons, "sites", lambda: sites)
+    monkeypatch.setattr(profiles, "names", lambda ids: {"KMIS": "Miss, KS"})
     monkeypatch.setattr(profiles.balloons, "read", lambda *args: {"1": sounding, "2": sounding})
     path = profiles.make(VALID, tmp_path, tmp_path, "KLMO", (40.9, -105.0, 1000))
     return {row["id"]: row for row in json.loads(path.read_text())["stations"]}
@@ -144,6 +145,11 @@ def test_stations_are_misses_near_freezing_and_the_airport(made):
     assert not made["KNEA"]["miss"]
     # Without a report, its temperature and type are left open.
     assert made["KLMO"]["type"] is None and made["KLMO"]["temp"] is None
+
+
+def test_stations_have_their_names(made):
+    names = {station: row["name"] for station, row in made.items()}
+    assert names == {"KMIS": "Miss, KS", "KNEA": None, "KLMO": None, "AAA": "A", "BBB": "B"}
 
 
 def test_profile_starts_at_the_ground(made):

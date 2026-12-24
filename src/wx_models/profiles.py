@@ -15,14 +15,14 @@ import pandas as pd
 from wx_models import asos, balloons, models
 from wx_models.categories import CATEGORIES, OTHER, dominant
 from wx_models.files import existing, save
-from wx_models.station import MAX_HEIGHT_GAP
+from wx_models.station import MAX_HEIGHT_GAP, names
 from wx_models.verify import GridMatcher
 
 FXX = 6  # forecast length in hours
 NEAR_FREEZING = 3  # Celsius
 MAX_BALLOON_KM = 60  # how far a sounding can be from the airport that it is shown for
 WATER = {"cloud": "clwmr", "ice": "icmr", "rain": "rwmr", "snow": "snmr", "graupel": "grle"}
-VERSION = 2  # of what is in a file. Older ones are made again.
+VERSION = 3  # of what is in a file. Older ones are made again.
 GAS_CONSTANT, GRAVITY = 287.05, 9.80665
 
 _TENTHS = re.compile(r" T([01])(\d{3})[01]\d{3}\b")
@@ -270,6 +270,10 @@ def make(
         region: places_on_map(region, stations["lat"], stations["lon"])
         for region in REGIONS
     }
+    try:
+        named = names(list(stations["station"][chosen & ~launched]))
+    except (OSError, ValueError):
+        named = {}  # the page falls back to the codes
     rows = []
     for i in np.flatnonzero(chosen):
         station = stations.iloc[i]
@@ -278,6 +282,7 @@ def make(
         rows.append(
             {
                 "id": station["station"],
+                "name": balloon["name"] if launched[i] else named.get(station["station"]),
                 "type": int(reported[i]) if known else None,
                 "temp": None if pd.isna(station["temp"]) else float(station["temp"]),
                 "miss": bool(wrong[i]),

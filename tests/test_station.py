@@ -176,3 +176,15 @@ def test_a_model_without_a_complete_run_is_left_out(monkeypatch, capsys):
     monkeypatch.setattr(models, "latest_run", latest_run)
     assert station.latest_runs(NOW) == {"hrrr": [NOW], "gfs": []}
     assert "No complete GFS run" in capsys.readouterr().err
+
+
+def test_names_are_written_out(requests_mock):
+    sites = [
+        {"icaoId": "KASW", "site": "Warsaw Muni", "state": "IN"},
+        {"icaoId": "KXYZ", "site": "Somewhere Rgnl Arpt", "state": None},
+        {"icaoId": "KUNK", "site": "UNK", "state": None},
+    ]
+    requests_mock.get(station.INFO_URL, json=sites)
+    found = station.names([f"K{i:03}" for i in range(201)])
+    assert found == {"KASW": "Warsaw Municipal, IN", "KXYZ": "Somewhere Regional Airport"}
+    assert requests_mock.call_count == 2

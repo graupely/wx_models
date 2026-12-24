@@ -6,6 +6,7 @@ import json
 import math
 import re
 import sys
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +18,8 @@ from wx_models.files import save
 
 INFO_URL = "https://aviationweather.gov/api/data/stationinfo"
 METAR_URL = "https://aviationweather.gov/api/data/metar"
+SHORT = {"Arpt": "Airport", "Cnty": "County", "Exec": "Executive", "Fld": "Field", "Intl": "International",
+         "Mem": "Memorial", "Muni": "Municipal", "Rgnl": "Regional"}  # fmt: skip
 PAST_HOURS, AHEAD_HOURS = 24, 48
 MPH_PER_KNOT = 1.15078
 MPH_PER_MS = 2.23694
@@ -74,6 +77,18 @@ def observations(station: str) -> list[dict]:
             )
         )
     return sorted(rows, key=lambda row: row["time"])
+
+
+def names(stations: Sequence[str]) -> dict[str, str]:
+    """Return the full names of stations, with their states, for those that have one."""
+    found = {}
+    for start in range(0, len(stations), 200):  # the service returns at most 400
+        for info in _get(INFO_URL, ids=",".join(stations[start : start + 200])):
+            if info["site"] == "UNK":
+                continue
+            words = [SHORT.get(word, word) for word in info["site"].split()]
+            found[info["icaoId"]] = ", ".join(filter(None, [" ".join(words), info.get("state")]))
+    return found
 
 
 def grid_point(path: Path, lat: float, lon: float, height: float | None) -> tuple[str, int]:

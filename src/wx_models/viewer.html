@@ -578,6 +578,7 @@ function offerProfiles(valid) {
   return [box];
 }
 
+const titled = s => s.name ? `${s.name} (${s.id})` : s.id;
 function drawProfile({ note, list, airport: home }) {
   const box = make("section");
   box.id = "profile";
@@ -586,7 +587,7 @@ function drawProfile({ note, list, airport: home }) {
   const select = make("select");
   select.setAttribute("aria-label", "Station");
   select.append(new Option("Tap a ring, or pick a station", ""));
-  const label = s => s.balloon && s.id !== home ? `${s.balloon.name} (${s.id})` : [s.id, s.type == null ? "no report" : typeNames[s.type], celsius(s.temp)].filter(Boolean).join(", ");
+  const label = s => s.balloon && s.id !== home ? titled(s) : [titled(s), s.type == null ? "no report" : typeNames[s.type], celsius(s.temp)].filter(Boolean).join(", ");
   const other = s => s.miss && scored.some(key => s[key].type && s[key].type !== s.type);
   for (const [title, fits] of [["Airport", s => s.id === home], ["Weather balloons", s => s.id !== home && s.balloon], ["A model had another type", s => s.id !== home && other(s)],
     ["A model had no precipitation", s => s.id !== home && s.miss && !other(s)], ["Both right, near freezing", s => s.id !== home && !s.miss && !s.balloon]]) {
@@ -635,6 +636,7 @@ function fillProfile({ list = [] }) {
   const reported = s.type == null ? "It has no report that can be scored." : `It reported ${typeNames[s.type]}${s.temp == null ? "" : ` at ${celsius(s.temp)}`}.`;
   const pair = make("div");
   pair.className = "pair";
+  el("profile").append(make("h3", titled(s)));
   if (reports) el("profile").append(make("p", reported));
   if (balloon) el("profile").append(make("p", `Pale wide lines: temperature and dewpoint measured by ${balloon.km > 5 ? `${balloon.name}'s weather balloon, ${Math.round(balloon.km / 1.609)} miles away` : "a weather balloon"}, launched about an hour before this time.`));
   el("profile").append(pair);
