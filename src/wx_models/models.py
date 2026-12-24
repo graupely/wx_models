@@ -84,6 +84,16 @@ MODELS = {
 }
 
 
+def lead(model: str, valid: datetime, hours: int) -> int | None:
+    """Return the length of the forecast that covers the *hours* before a time, if any.
+
+    GFS starts every 6 hours, so no run may be as short as 1 or 3 hours. The end of the
+    shortest one is used then.
+    """
+    longer = range(hours + 1, MODELS[model].run_interval + 1)
+    return next((fxx for fxx in (hours, *longer) if MODELS[model].has(valid, fxx)), None)
+
+
 def _there(url: str) -> bool:
     """Whether a forecast file and its index are ready."""
     return web.head(url + ".idx", timeout=30).ok
@@ -199,9 +209,25 @@ def download_point(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     return _download(url, fields, _path(data, model, valid, fxx, "point"))
 
 
-def download_accum(model: str, valid: datetime, fxx: int, data: Path) -> list[Path]:
-    """Download what is needed for the precipitation over the whole forecast."""
-    run = valid - timedelta(hours=fxx)
+def _periods(model: str, valid: datetime, hours: int) -> tuple[datetime, int, int]:
+    """Return the run that covers the hours before *valid*, and where they start and end."""
+    end = lead(model, valid, hours)
+    if end is None:
+        raise ValueError(f"No {MODELS[model].name} run covers {hours} h to {valid:%Y-%m-%d %H} UTC")
+    return valid - timedelta(hours=end), end - hours, end
+
+
+def download_accum(model: str, valid: datetime, hours: int, data: Path) -> list[Path]:
+    """Download what is needed for the precipitation over the *hours* before a time."""
+    run, start, end = _periods(model, valid, hours)
+    paths = []
+    for fxx in (start, end) if start else (end,):
+        paths += _download_total(model, run, fxx, data)
+    return paths
+
+
+def _download_total(model: str, run: datetime, fxx: int, data: Path) -> list[Path]:
+    """Download what is needed for the precipitation since the start of a run."""
     rate_url = MODELS[model].rate_url
     if rate_url:
         return [
@@ -213,7 +239,7 @@ def download_accum(model: str, valid: datetime, fxx: int, data: Path) -> list[Pa
             for start, end in rate_blocks(fxx)
         ]
     url = MODELS[model].url.format(run=run, fxx=fxx)
-    path = _path(data, model, valid, fxx, "accum")
+    path = _path(data, model, run + timedelta(hours=fxx), fxx, "accum")
     return [_download(url, [_total_field(fxx)], path)]
 
 
@@ -250,13 +276,25 @@ def read_ptype(
 
 
 def read_accum(
-    model: str, valid: datetime, fxx: int, data: Path
+    model: str, valid: datetime, hours: int, data: Path
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return latitudes, longitudes and precipitation in inches."""
+    """Return latitudes, longitudes and precipitation in inches over the *hours* before a time."""
+    run, start, end = _periods(model, valid, hours)
+    lats, lons, total = _read_total(model, run, end, data)
+    if start:
+        # Rounding in the files can make this slightly less than nothing.
+        total = np.maximum(total - _read_total(model, run, start, data)[2], 0)
+    return lats, lons, total
+
+
+def _read_total(
+    model: str, run: datetime, fxx: int, data: Path
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return latitudes, longitudes and precipitation in inches since the start of a run."""
     if MODELS[model].rate_url is None:
-        lats, lons, fields = _read(_path(data, model, valid, fxx, "accum"))
+        path = _path(data, model, run + timedelta(hours=fxx), fxx, "accum")
+        lats, lons, fields = _read(path)
         return lats, lons, fields["tp"] / MM_PER_INCH
-    run = valid - timedelta(hours=fxx)
     total = 0
     for start, end in rate_blocks(fxx):
         path = _path(data, model, run + timedelta(hours=end), end, "rate")

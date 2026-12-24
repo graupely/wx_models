@@ -15,9 +15,16 @@ def test_past_pairs_cover_one_day():
     pairs = module.past_pairs(NOW)
     assert (NOW.replace(hour=18), 6) in pairs
     assert (NOW.replace(day=22, hour=18), 240) in pairs
-    assert (NOW.replace(hour=19), 1) in pairs  # from the 18 UTC run
-    assert (NOW.replace(hour=21), 3) not in pairs  # still ahead
-    assert min(valid for valid, _ in pairs) == NOW.replace(day=22, hour=18)
+    # Every length has the same valid times.
+    times = {fxx: [valid for valid, length in pairs if length == fxx] for _, fxx in pairs}
+    assert set(map(tuple, times.values())) == {tuple(times[6])}
+    assert min(times[1]) == NOW.replace(day=22, hour=18)
+
+
+def test_short_gfs_totals_come_without_types():
+    maps = module.maps_for([(NOW.replace(hour=18), 1)], observed=True)
+    found = {(product, source) for product, source, *_ in maps}
+    assert found == {("accum", "mrms"), ("accum", "hrrr"), ("accum", "gfs"), ("ptype", "hrrr")}
 
 
 def test_ahead_pairs_use_one_run():

@@ -36,13 +36,15 @@ number of reports.
 
 Add `--model hrrr` or `--product accum`, for example, to make only some of the plots.
 Without `--valid`, the latest time is used.
-Anything that cannot be downloaded or plotted is reported and skipped. GFS runs every 6 hours, so valid times of
-00, 06, 12 and 18 UTC with forecast lengths in steps of 6 hours cover both models.
+Anything that cannot be downloaded or plotted is reported and skipped. GFS runs every 6
+hours, so valid times of 00, 06, 12 and 18 UTC with forecast lengths in steps of 6 hours
+cover both models.
 HRRR forecasts end at 48 hours, and at 18 hours for runs between those times. GFS
 forecasts go out to 384 hours, every 3 hours after 120.
 
-For other lengths, such as 1 and 3 hours, give the start times of the runs instead,
-so both models have a forecast:
+GFS has no 1 or 3 hour forecast for those times. Its total is then the last 1 or 3 hours
+of its 6-hour forecast, over the same hours as MRMS. For maps of its first hours, give
+the start times of the runs instead:
 
 ```bash
 wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3

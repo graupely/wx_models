@@ -169,3 +169,31 @@ def test_read_weather_hides_850_mb_underground(monkeypatch, tmp_path):
     assert weather["2 m"] == pytest.approx(0 * ones, abs=1e-6)
     assert np.isnan(weather["850 mb"][:, :15]).all()
     assert weather["850 mb"][:, 25:] == pytest.approx(10)
+
+
+@pytest.mark.parametrize(
+    ("model", "hour", "hours", "expected"),
+    [("hrrr", 18, 1, 1), ("gfs", 18, 1, 6), ("gfs", 18, 3, 6), ("gfs", 21, 1, 3),
+     ("gfs", 18, 12, 12), ("gfs", 18, 7, None), ("hrrr", 18, 60, None)],
+)  # fmt: skip
+def test_lead(model, hour, hours, expected):
+    assert models.lead(model, RUN.replace(hour=hour), hours) == expected
+
+
+def test_short_gfs_total_is_the_end_of_a_longer_one(tmp_path, requests_mock, write_grib):
+    valid = RUN + timedelta(hours=6)
+    for end in (5, 6):
+        url = MODELS["gfs"].rate_url.format(run=RUN, fxx=end)
+        requests_mock.get(url + ".idx", text=f"1:0:d=x:PRATE:surface:0-{end} hour ave fcst:")
+        requests_mock.get(url, content=b"GRIB", status_code=206)
+    paths = download_accum("gfs", valid, 1, tmp_path)
+    assert [path.name[-10:] for path in paths] == ["f005.grib2", "f006.grib2"]
+
+    # 5 inches in 5 hours, then 2 more, or no more.
+    lats, lons = [40.0, 39.0], [255.0, 256.0]
+    for path, inches in zip(paths, ([[5, 5]] * 2, [[7, 5]] * 2)):
+        seconds = int(path.name[-7]) * 3600
+        write_grib(path, {"prate": np.array(inches) * 25.4 / seconds}, lats, lons)
+    _, _, total = models.read_accum("gfs", valid, 1, tmp_path)
+    assert np.allclose(total, [[2, 0], [2, 0]], atol=1e-3)
+    assert (total >= 0).all()

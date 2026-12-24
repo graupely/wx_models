@@ -17,9 +17,7 @@ from wx_models.view import PLOT_NAME
 
 AHEAD_HOURS = 120  # GFS is hourly until then
 HRRR_HOURS = 48
-PAST_LENGTHS = (6, 12, 18, 24, 36, 48, 72, 96, 120, 168, 240)
-# These end between the 6-hourly times, so they are chosen by when they start.
-SHORT_LENGTHS = (1, 3)
+PAST_LENGTHS = (1, 3, 6, 12, 18, 24, 36, 48, 72, 96, 120, 168, 240)
 PLOT_WORKERS = 4
 DOWNLOAD_NAME = re.compile(r"(hrrr|gfs|mrms)_[a-z]+_\d{8}_|(asos|wpc)_\d{8}_|goes_[a-z]+_\d{8}_")
 # product, source, valid time, forecast length, region
@@ -30,9 +28,7 @@ def past_pairs(until: datetime) -> list[tuple[datetime, int]]:
     """List valid times and forecast lengths for the day before *until*."""
     last = until.replace(hour=until.hour // 6 * 6, minute=0, second=0, microsecond=0)
     times = [last - timedelta(hours=hours) for hours in range(24, -1, -6)]
-    pairs = [(valid, fxx) for valid in times for fxx in PAST_LENGTHS]
-    short = [(run + timedelta(hours=fxx), fxx) for run in times for fxx in SHORT_LENGTHS]
-    return pairs + [(valid, fxx) for valid, fxx in short if valid <= until]
+    return [(valid, fxx) for valid in times for fxx in PAST_LENGTHS]
 
 
 def ahead_pairs(run: datetime, now: datetime) -> list[tuple[datetime, int]]:
@@ -46,10 +42,11 @@ def maps_for(pairs: Iterable[tuple[datetime, int]], observed: bool) -> list[Map]
 
     found = []
     for valid, fxx in pairs:
-        sources = [name for name, model in models.MODELS.items() if model.has(valid, fxx)]
+        ptype = [name for name, model in models.MODELS.items() if model.has(valid, fxx)]
+        accum = [name for name in models.MODELS if models.lead(name, valid, fxx)]
         for region in REGIONS:
-            found += [("ptype", source, valid, fxx, region) for source in sources]
-            found += [("accum", source, valid, fxx, region) for source in sources]
+            found += [("ptype", source, valid, fxx, region) for source in ptype]
+            found += [("accum", source, valid, fxx, region) for source in accum]
             if observed:
                 found.append(("accum", "mrms", valid, fxx, region))
     return found
@@ -104,7 +101,8 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
             jobs[("accum", *key)] = partial(mrms.download_accum, valid, fxx, data)
         elif product == "accum":
             jobs[("accum", *key)] = partial(models.download_accum, *key, data)
-            jobs[("clouds", *key)] = partial(models.download_clouds, *key, data)
+            clouds = source, valid, models.lead(*key)
+            jobs[("clouds", *clouds)] = partial(models.download_clouds, *clouds, data)
         else:
             jobs[("ptype", *key)] = partial(models.download_ptype, *key, data)
             jobs[("weather", *key)] = partial(models.download_weather, *key, data)

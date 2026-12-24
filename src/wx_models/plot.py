@@ -428,7 +428,10 @@ def plot_accum(
         subtitle = "MRMS analysis"
     else:
         lats, lons, precip = models.read_accum(source, valid, fxx, data)
-        subtitle = _forecast(source, valid, fxx)
+        length = models.lead(source, valid, fxx)
+        subtitle = _forecast(source, valid, length)
+        if length > fxx:
+            subtitle = f"Last {'hour' if fxx == 1 else f'{fxx} hours'} of the {subtitle}"
     area = REGIONS[region]
     fig, ax = _map(f"{fxx}-hour precipitation to {label(valid)}\n{subtitle}", area)
     if lats.ndim == 1:
@@ -459,8 +462,8 @@ def plot_accum(
     if source == "mrms":
         if satellite.available(valid, data):
             clouds = _satellite_clouds(valid, data)
-    elif models.has_clouds(source, valid, fxx, data):
-        clouds = _model_clouds(source, valid, fxx, data, area)
+    elif models.has_clouds(source, valid, length, data):
+        clouds = _model_clouds(source, valid, length, data, area)
     if clouds:
         look_up = _nearest(lats, lons, MODELS[source].grid if source in MODELS else "+proj=latlong")
         colored = precip >= ACCUM_LEVELS[0]

@@ -51,16 +51,20 @@ def targets(args: argparse.Namespace) -> list[tuple[datetime, int]]:
     return [(valid, fxx) for valid in valid_times for fxx in args.fxx]
 
 
-def forecasts(args: argparse.Namespace) -> list[tuple[str, datetime, int]]:
+def forecasts(args: argparse.Namespace, product: str) -> list[tuple[str, datetime, int]]:
     """List the model forecasts that exist for those pairs."""
     result = []
+    if product not in args.product:
+        return result
     for valid, fxx in targets(args):
         for model in args.model:
-            if models.MODELS[model].has(valid, fxx):
+            # A total can also come from the end of a longer forecast.
+            length = models.lead(model, valid, fxx) if product == "accum" else fxx
+            if length and models.MODELS[model].has(valid, length):
                 result.append((model, valid, fxx))
             else:
                 name = models.MODELS[model].name
-                print(f"No {name} {fxx}-hour forecast for {valid:%Y-%m-%d %H} UTC")
+                print(f"No {name} {fxx}-hour {product} forecast for {valid:%Y-%m-%d %H} UTC")
     return result
 
 
@@ -82,13 +86,15 @@ def attempt(job: Callable[[], object]) -> bool:
 
 def download(args: argparse.Namespace) -> bool:
     jobs = []
-    for forecast in forecasts(args):
-        if "accum" in args.product:
-            jobs.append(partial(models.download_accum, *forecast, args.data))
-            jobs.append(partial(models.download_clouds, *forecast, args.data))
-        if "ptype" in args.product:
-            jobs.append(partial(models.download_ptype, *forecast, args.data))
-            jobs.append(partial(models.download_weather, *forecast, args.data))
+    for forecast in forecasts(args, "accum"):
+        model, valid, _ = forecast
+        jobs.append(partial(models.download_accum, *forecast, args.data))
+        jobs.append(
+            partial(models.download_clouds, model, valid, models.lead(*forecast), args.data)
+        )
+    for forecast in forecasts(args, "ptype"):
+        jobs.append(partial(models.download_ptype, *forecast, args.data))
+        jobs.append(partial(models.download_weather, *forecast, args.data))
     if "accum" in args.product:
         jobs += [partial(mrms.download_accum, *pair, args.data) for pair in observed(args)]
     failed = [job for job in jobs if not attempt(job)]
@@ -113,10 +119,8 @@ def download(args: argparse.Namespace) -> bool:
 def plot(args: argparse.Namespace) -> bool:
     from wx_models.plot import plot_accum, plot_ptype
 
-    jobs = []
-    for forecast in forecasts(args):
-        jobs += [(plot_ptype, *forecast)] if "ptype" in args.product else []
-        jobs += [(plot_accum, *forecast)] if "accum" in args.product else []
+    jobs = [(plot_ptype, *forecast) for forecast in forecasts(args, "ptype")]
+    jobs += [(plot_accum, *forecast) for forecast in forecasts(args, "accum")]
     if "accum" in args.product:
         jobs += [(plot_accum, "mrms", valid, fxx) for valid, fxx in observed(args)]
     with ProcessPoolExecutor(MAX_WORKERS) as pool:
