@@ -76,7 +76,7 @@ def test_series_covers_two_days_ahead(tmp_path, requests_mock, monkeypatch):
     long = NOW - timedelta(hours=7)
     runs = {"hrrr": [NOW - timedelta(hours=1), long], "gfs": [long]}
     path = station.save_series("KLMO", runs, NOW, tmp_path, tmp_path)
-    assert asked == [("hrrr", 1, 49), ("hrrr", 25, 55), ("gfs", 1, 55)]
+    assert asked == [("hrrr", 1, 18), ("hrrr", 25, 55), ("gfs", 1, 55)]
     series = json.loads(path.read_text())["series"]
     assert series["observed"] == []
     times = [row["time"] for row in series["hrrr"]]

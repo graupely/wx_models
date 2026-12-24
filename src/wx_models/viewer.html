@@ -75,7 +75,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
 </head>
 <body>
 <header>
-  <fieldset id="view" aria-label="Forecasts, checks or airport"></fieldset>
+  <fieldset id="view" aria-label="Analysis, forecasts or airport"></fieldset>
   <fieldset id="product" aria-label="Plot"></fieldset>
   <fieldset id="place" aria-label="Area"></fieldset>
   <fieldset id="valid-row" aria-label="Valid time">
@@ -133,7 +133,7 @@ const bundles = __BUNDLES__;
 const forecast = __FORECAST__;
 const airport = __SERIES__;
 const names = {
-  view: { ahead: "Forecast", past: "Last day", airport: airport ? airport.name.split("/")[0] : "" },
+  view: { past: "Analysis", ahead: "Forecast", airport: airport ? airport.name.split("/")[0] : "" },
   place: { us: "U.S.", colorado: "Colorado" },
   product: { accum: "Total", ptype: "Type" },
   source: { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" },

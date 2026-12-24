@@ -154,6 +154,9 @@ def save_series(
         for run in starts:
             first = (rows[-1]["time"] - int(run.timestamp())) // 3600 + 1 if rows else 1
             last = math.ceil((now - run) / timedelta(hours=1)) + AHEAD_HOURS
+            if run != starts[-1]:
+                # The rest of a run that another completes may not be there yet.
+                last = min(last, models.MODELS[model].max_fxx)
             rows += forecast(model, run, first, last, lat, lon, data)
     content = {
         "station": station,
