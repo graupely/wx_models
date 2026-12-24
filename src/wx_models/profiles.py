@@ -12,7 +12,7 @@ import eccodes
 import numpy as np
 import pandas as pd
 
-from wx_models import asos, models
+from wx_models import asos, balloons, models
 from wx_models.categories import CATEGORIES, OTHER, dominant
 from wx_models.files import existing, save
 from wx_models.station import MAX_HEIGHT_GAP
@@ -20,6 +20,7 @@ from wx_models.verify import GridMatcher
 
 FXX = 6  # forecast length in hours
 NEAR_FREEZING = 3  # Celsius
+MAX_BALLOON_KM = 60  # how far a sounding can be from the airport that it is shown for
 GROUND_NAMES = ("sp", "orog", "2t", "2r")
 WATER = {"cloud": "clwmr", "rain": "rwmr", "snow": "snmr", "graupel": "grle"}
 GAS_CONSTANT, GRAVITY = 287.05, 9.80665
@@ -88,27 +89,29 @@ def _grid(path: Path) -> tuple[np.ndarray, np.ndarray]:
     return eccodes.codes_get_array(message, "latitudes"), np.where(lons > 180, lons - 360, lons)
 
 
-def _fields(paths: Iterable[Path], points: np.ndarray) -> dict[tuple[str, int], np.ndarray]:
+def _fields(
+    paths: Iterable[Path], points: np.ndarray, only: str | None = None
+) -> dict[tuple[str, int], np.ndarray]:
     """Return the values at some grid points, by field and level."""
     found = {}
     for path in paths:
         for message in _messages(path):
             key = eccodes.codes_get(message, "shortName"), eccodes.codes_get(message, "level")
+            if only and key[0] != only:
+                continue
             found[key] = eccodes.codes_get_values(message)[points]
     return found
 
 
-def _airport_point(
-    paths: list[Path], lats: np.ndarray, lons: np.ndarray, place: tuple[float, float, float]
+def _point_by_height(
+    ground: np.ndarray, lats: np.ndarray, lons: np.ndarray, place: tuple[float, float, float]
 ) -> int:
-    """Return the point for the airport by the same rule as for its chart."""
+    """Return the point for the airport or a launch site by the same rule as for the chart."""
     lat, lon, height = place
     distance = np.hypot(lats - lat, (lons - lon) * np.cos(np.radians(lat)))
     around = np.argsort(distance)[:4]
-    ground = _fields(paths[:1], around)["orog", 0]
-    if abs(ground[0] - height) <= MAX_HEIGHT_GAP:
-        return around[0]
-    return around[np.abs(ground - height).argmin()]
+    gap = np.abs(ground[around] - height)
+    return around[0 if gap[0] <= MAX_HEIGHT_GAP else gap.argmin()]
 
 
 def _profile(fields: dict[tuple[str, int], np.ndarray], i: int) -> dict:
@@ -134,6 +137,31 @@ def _profile(fields: dict[tuple[str, int], np.ndarray], i: int) -> dict:
     return profile
 
 
+def _sounding(levels: pd.DataFrame) -> dict:
+    """Return a balloon's profile, from the ground up."""
+    pressure, celsius, dew = (levels[name].to_numpy(float) for name in ("pressure", "temp", "dew"))
+    humidity = 100 * vapor_pressure(dew) / vapor_pressure(celsius)
+    return {
+        "height": heights(celsius, humidity, pressure).round().astype(int).tolist(),
+        "temp": celsius.round(1).tolist(),
+        "dew": dew.round(1).tolist(),
+        "wet": wet_bulb(celsius, humidity, pressure).round(1).tolist(),
+    }
+
+
+def _launches(valid: datetime, data: Path) -> pd.DataFrame:
+    """Return the launch sites with a sounding for this time. The sounding is in *balloon*."""
+    sites = balloons.sites().copy()
+    if valid.hour not in balloons.LAUNCH_HOURS:
+        return sites[:0].assign(balloon=None)
+    try:
+        found = balloons.read(valid, data)
+    except FileNotFoundError:  # the profiles are made without them, and again at the next refresh
+        return sites[:0].assign(balloon=None)
+    sites = sites[sites.index.isin(found)]
+    return sites.assign(balloon=[_sounding(found[wmo]) for wmo in sites.index])
+
+
 def _stations(valid: datetime, data: Path, airport: str, place) -> pd.DataFrame:
     """Return the stations that reported precipitation, and the airport."""
     stations = asos.read(valid, data)
@@ -147,6 +175,27 @@ def _stations(valid: datetime, data: Path, airport: str, place) -> pd.DataFrame:
     return stations[np.array(clear) | home].reset_index(drop=True)
 
 
+def _balloon_for(
+    station: pd.Series, launches: pd.DataFrame, launched: bool, home: bool
+) -> dict | None:
+    """Return a launch site's sounding, or for the airport the closest one that is near it."""
+    if not (launched or home) or launches.empty:
+        return None
+    east = (launches["lon"] - station["lon"]) * np.cos(np.radians(station["lat"]))
+    km = 111.2 * np.hypot(launches["lat"] - station["lat"], east)
+    if km.min() > MAX_BALLOON_KM:
+        return None
+    site = launches.loc[km.idxmin()]
+    return {"name": site["name"], "km": round(km.min()), "ground": int(site["height"]), **site["balloon"]}
+
+
+def finished(path: Path, valid: datetime) -> bool:
+    """Whether the profiles were made, with balloons if there are launches at that hour."""
+    if not path.exists():
+        return False
+    return valid.hour not in balloons.LAUNCH_HOURS or bool(json.loads(path.read_text()).get("balloons"))
+
+
 def make(
     valid: datetime,
     data: Path,
@@ -157,11 +206,16 @@ def make(
     """Save the profiles for one valid time.
 
     They are for stations where a model had the wrong type, for those near freezing where both
-    were right, and for the airport. *place* is its latitude, longitude and height in meters.
+    were right, for the airport and for weather balloon launch sites. *place* is the airport's
+    latitude, longitude and height in meters.
     """
     from wx_models.plot import REGIONS, places_on_map
 
+    launches = _launches(valid, data)
     stations = _stations(valid, data, airport, place)
+    count = len(stations)
+    sites = launches.rename(columns={"id": "station"})[["station", "lat", "lon"]]
+    stations = pd.concat([stations, sites.assign(types=None, temp=None)], ignore_index=True)
     home = stations["station"] == airport
     reported = dominant(
         {c: np.array([c in (types or ()) for types in stations["types"]]) for c in CATEGORIES}
@@ -171,8 +225,11 @@ def make(
         paths = models.download_profile(model, valid, FXX, data)
         lats, lons = _grid(paths[0])
         points, _ = GridMatcher(lats, lons).nearest(stations["lat"], stations["lon"])
-        if place and home.any():
-            points[np.flatnonzero(home)[0]] = _airport_point(paths, lats, lons, place)
+        ground = _fields(paths[:1], np.arange(lats.size), only="orog")["orog", 0]
+        if place:
+            points[np.flatnonzero(home)[0]] = _point_by_height(ground, lats, lons, place)
+        for i, site in enumerate(launches.itertuples(), start=count):
+            points[i] = _point_by_height(ground, lats, lons, (site.lat, site.lon, site.height))
         flags = _fields([models.ptype_path(model, valid, FXX, data)], points)
         types = dominant(
             {c: flags[models.PTYPE_FIELDS[c][1], 0] == 1 for c in CATEGORIES}
@@ -181,7 +238,8 @@ def make(
 
     wrong = np.any([types != reported for types, _ in found.values()], axis=0) & (reported > 0)
     near = np.abs(stations["temp"].astype(float)).to_numpy() <= NEAR_FREEZING
-    chosen = wrong | (near & (reported > 0)) | home.to_numpy()
+    launched = np.arange(len(stations)) >= count
+    chosen = wrong | (near & (reported > 0)) | home.to_numpy() | launched
     places = {
         region: places_on_map(region, stations["lat"], stations["lon"])
         for region in REGIONS
@@ -189,6 +247,7 @@ def make(
     rows = []
     for i in np.flatnonzero(chosen):
         station = stations.iloc[i]
+        balloon = _balloon_for(station, launches, launched[i], home[i])
         known = station["types"] is not None and OTHER not in station["types"]
         rows.append(
             {
@@ -197,11 +256,13 @@ def make(
                 "temp": None if pd.isna(station["temp"]) else float(station["temp"]),
                 "miss": bool(wrong[i]),
                 "at": {name: spots[i] for name, spots in places.items() if spots[i]},
+                **({"balloon": balloon} if balloon else {}),
                 **{
                     model: {"type": int(types[i]), **_profile(fields, i)}
                     for model, (types, fields) in found.items()
                 },
             }
         )
-    text = json.dumps({"airport": airport, "stations": rows}, separators=(",", ":"))
+    content = {"airport": airport, "balloons": len(launches), "stations": rows}
+    text = json.dumps(content, separators=(",", ":"))
     return save(path_for(output, valid), text.encode())

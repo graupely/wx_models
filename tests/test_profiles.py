@@ -90,12 +90,14 @@ def made(tmp_path, monkeypatch):
         profiles, "_grid", lambda path: tuple(a.ravel() for a in np.meshgrid(lats, lons, indexing="ij"))
     )
 
-    def fields(paths, points):
+    def fields(paths, points, only=None):
         one = np.ones(len(points))
         found = {(models.PTYPE_FIELDS[c][1], 0): 0 * one for c in models.PTYPE_FIELDS}
         found[models.PTYPE_FIELDS["Rain"][1], 0] = one
         found |= {("sp", 0): 90000 * one, ("2t", 2): 275 * one, ("2r", 2): 90 * one}
         found["orog", 0] = np.where(points == 0, 2000.0, 1000.0)
+        if only:
+            return {("orog", 0): found["orog", 0]}
         for level in (1000, 925, 850, 700):
             found |= {("t", level): (180 + level / 9) * one, ("r", level): 90 * one}
             found |= {(name, level): 1e-4 * one for name in profiles.WATER.values()}
@@ -112,12 +114,20 @@ def made(tmp_path, monkeypatch):
     reports = pd.DataFrame(rows, columns=["station", "lat", "lon", "metar", "types"])
     reports["metar"] = [f"{row[0]} 241155Z {row[3]} A3001" for row in rows]
     monkeypatch.setattr(profiles.asos, "read", lambda *args: reports)
+    sites = pd.DataFrame(
+        {"id": ["AAA", "BBB", "CCC"], "name": ["A", "B", "C"], "lat": [40.7, 40.0, 40.0],
+         "lon": [-105.0, -102.0, -103.0], "height": [1000, 1000, 1000]},
+        index=["1", "2", "3"],
+    )  # fmt: skip
+    sounding = pd.DataFrame({"pressure": [900, 850, 500], "temp": [2.0, -1, -20], "dew": [1.0, -3, -30]})
+    monkeypatch.setattr(profiles.balloons, "sites", lambda: sites)
+    monkeypatch.setattr(profiles.balloons, "read", lambda *args: {"1": sounding, "2": sounding})
     path = profiles.make(VALID, tmp_path, tmp_path, "KLMO", (40.9, -105.0, 1000))
     return {row["id"]: row for row in json.loads(path.read_text())["stations"]}
 
 
 def test_stations_are_misses_near_freezing_and_the_airport(made):
-    assert set(made) == {"KMIS", "KNEA", "KLMO"}
+    assert set(made) == {"KMIS", "KNEA", "KLMO", "AAA", "BBB"}  # C has no sounding
     assert made["KMIS"]["miss"] and made["KMIS"]["type"] == 2 and made["KMIS"]["hrrr"]["type"] == 1
     assert not made["KNEA"]["miss"]
     # Without a report, its temperature and type are left open.
@@ -132,3 +142,22 @@ def test_profile_starts_at_the_ground(made):
     assert profile["rain"] == [None, 0.1, 0.1]
     lines = zip(profile["dew"], profile["wet"], profile["temp"], strict=True)
     assert all(dew <= wet <= temp for dew, wet, temp in lines)
+
+
+def test_soundings_are_shown_at_their_site_and_near_the_airport(made):
+    assert made["BBB"]["balloon"]["km"] == 0 and made["BBB"]["type"] is None
+    near = made["KLMO"]["balloon"]
+    assert near["name"] == "A" and near["km"] == 22
+    assert near["height"][0] == 0 and near["height"] == sorted(near["height"])
+    assert near["temp"] == [2.0, -1.0, -20.0] and near["dew"][0] < near["wet"][0] < 2
+    assert "balloon" not in made["KMIS"]
+
+
+def test_profiles_are_only_finished_with_their_balloons(tmp_path):
+    path = tmp_path / "profiles.json"
+    assert not profiles.finished(path, VALID)
+    path.write_text('{"balloons":0}')
+    assert not profiles.finished(path, VALID)
+    assert profiles.finished(path, VALID.replace(hour=6))
+    path.write_text('{"balloons":62}')
+    assert profiles.finished(path, VALID)

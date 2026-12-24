@@ -36,7 +36,7 @@ wx-models = "wx_models.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-wx_models = ["viewer.html"]
+wx_models = ["viewer.html", "balloon_sites.csv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

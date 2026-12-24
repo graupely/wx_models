@@ -147,7 +147,8 @@ img { display: block; width: 100%; height: auto; background: #fff }
     Of highs or lows close together, only the strongest is shown. Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</p>
     <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6-hour forecast. They are where a
     station reported a type and HRRR or GFS had another one or none, where both were right between -3 and 3°C, and the
-    airport. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
+    airport. Squares are where weather balloons are launched, for 00 and 12 UTC, with what the balloon measured drawn
+    under the forecasts. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
     profile. There are none for dry stations where a model had precipitation.</p>
     <p id="key-length">GFS starts every 6 hours, and so do the HRRR runs that go past 18 hours. When no run has exactly the
     forecast length you pick, the map uses the next longer one: its last hours for a total, or the type at its end. The
@@ -516,7 +517,12 @@ function drawRings(key, stations) {
   const svg = svgNode("svg", { viewBox: "0 0 1170 780", "aria-hidden": "true" });
   const ring = (s, attributes) => svgNode("circle", { cx: s.at[state.place][0] * 1170, cy: s.at[state.place][1] * 780, fill: "none", ...attributes });
   const wrong = s => s.type != null && s[key].type !== s.type;
-  for (const s of [...stations].sort((a, b) => wrong(a) - wrong(b)))
+  // Squares are launch sites.
+  for (const s of stations) if (s.balloon && s.type == null) {
+    const [x, y] = s.at[state.place];
+    svg.append(svgNode("rect", { x: x * 1170 - 7, y: y * 780 - 7, width: 14, height: 14, fill: "none", stroke: "#111", "stroke-width": 1.6 }));
+  }
+  for (const s of [...stations].filter(s => !s.balloon || s.type != null).sort((a, b) => wrong(a) - wrong(b)))
     svg.append(ring(s, { r: 8, stroke: wrong(s) ? "#111" : "#8a8a8a", "stroke-width": 1.6 }));
   for (const s of stations) if (s.id === station) svg.append(ring(s, { class: "picked", r: 14, stroke: "#e4002b", "stroke-width": 4 }));
   return svg;
@@ -560,13 +566,13 @@ function drawProfile({ note, list, airport: home }) {
   const select = make("select");
   select.setAttribute("aria-label", "Station");
   select.append(new Option("Tap a ring, or pick a station", ""));
-  const label = s => [s.id, s.type == null ? "no report" : typeNames[s.type], celsius(s.temp)].filter(Boolean).join(", ");
+  const label = s => s.balloon && s.id !== home ? `${s.balloon.name} (${s.id})` : [s.id, s.type == null ? "no report" : typeNames[s.type], celsius(s.temp)].filter(Boolean).join(", ");
   const other = s => s.miss && scored.some(key => s[key].type && s[key].type !== s.type);
-  for (const [title, fits] of [["Airport", s => s.id === home], ["A model had another type", s => s.id !== home && other(s)],
-    ["A model had no precipitation", s => s.id !== home && s.miss && !other(s)], ["Both right, near freezing", s => s.id !== home && !s.miss]]) {
+  for (const [title, fits] of [["Airport", s => s.id === home], ["Weather balloons", s => s.id !== home && s.balloon], ["A model had another type", s => s.id !== home && other(s)],
+    ["A model had no precipitation", s => s.id !== home && s.miss && !other(s)], ["Both right, near freezing", s => s.id !== home && !s.miss && !s.balloon]]) {
     const group = make("optgroup");
     group.label = title;
-    group.append(...list.filter(fits).sort((a, b) => a.id < b.id ? -1 : 1).map(s => new Option(label(s), s.id)));
+    group.append(...list.filter(fits).map(s => new Option(label(s), s.id)).sort((a, b) => a.text < b.text ? -1 : 1));
     if (group.children.length) select.append(group);
   }
   select.value = list.some(s => s.id === station) ? station : "";
@@ -594,7 +600,9 @@ function zoomProfile(found, meters) {
 function fillProfile({ list = [] }) {
   const s = list.find(s => s.id === station);
   if (!s) return;
-  const values = field => scored.flatMap(key => s[key][field].filter((v, i) => v != null && (!i || s[key].height[i - 1] < top)));
+  const balloon = s.balloon, reports = s.type != null || !balloon || s.temp != null;
+  const values = field => [...scored.map(key => s[key]), ...(balloon ? [balloon] : [])].flatMap(from =>
+    (from[field] ?? []).filter((v, i) => v != null && (!i || from.height[i - 1] < top)));
   // Very dry air would squeeze the rest, so its dewpoint can run off the chart.
   const zoomed = top < full, least = Math.min(...values("temp")) - (zoomed ? 5 : 10), dry = values("dew").some(v => v < least);
   const temps = [...values("temp"), ...values("dew").map(v => Math.max(v, least)), s.temp ?? []].flat();
@@ -607,7 +615,9 @@ function fillProfile({ list = [] }) {
   const reported = s.type == null ? "It has no report that can be scored." : `It reported ${typeNames[s.type]}${s.temp == null ? "" : ` at ${celsius(s.temp)}`}.`;
   const pair = make("div");
   pair.className = "pair";
-  el("profile").append(make("p", reported), pair);
+  if (reports) el("profile").append(make("p", reported));
+  if (balloon) el("profile").append(make("p", `Pale wide lines: temperature and dewpoint measured by ${balloon.km > 5 ? `${balloon.name}'s weather balloon, ${Math.round(balloon.km / 1.609)} miles away` : "a weather balloon"}, launched about an hour before this time.`));
+  el("profile").append(pair);
   const readers = [];
   // Both are put on the page before drawing, as that sets how wide they are.
   const parts = scored.map(() => make("div"));
@@ -620,7 +630,7 @@ function fillProfile({ list = [] }) {
     part.append(make("h3", `${names.source[key]}: ${typeNames[model.type]}${verdict}`),
       make("p", `Its ground is at ${model.ground.toLocaleString("en-US")} m.`), charts, level);
     charts.append(
-      sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet", "dew"], cold, warm, step, "°C", s.temp),
+      sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet", "dew"], cold, warm, step, "°C", s.temp, balloon),
       sketch(charts, model, `${names.source[key]} rain, snow, graupel and cloud water`, Object.keys(water), 0, wettest, gap, "g/kg"));
     readers.push(height => {
       const i = model.height.reduce((a, h, j) => Math.abs(h - height) < Math.abs(model.height[a] - height) ? j : a, 0);
@@ -629,13 +639,20 @@ function fillProfile({ list = [] }) {
         + (i ? held.length ? `${held.join(", ")} g/kg.` : "Nothing in the air." : "");
     });
   });
+  const measured = make("p");
+  measured.className = "level";
   const read = height => {
+    if (balloon) {
+      const i = balloon.height.reduce((a, h, j) => Math.abs(h - height) < Math.abs(balloon.height[a] - height) ? j : a, 0);
+      measured.textContent = `Balloon, ${balloon.height[i].toLocaleString("en-US")} m up: ${celsius(balloon.temp[i])}, wet-bulb ${celsius(balloon.wet[i])}, dewpoint ${celsius(balloon.dew[i])}.`;
+    }
     for (const reader of readers) reader(height);
     for (const line of document.querySelectorAll("#profile .cursor")) for (const end of ["y1", "y2"]) line.setAttribute(end, levelY(height));
   };
   for (const svg of pair.querySelectorAll("svg")) for (const name of ["pointermove", "pointerdown"])
     svg.addEventListener(name, event => read(Math.min(top, Math.max(0, levelAt(event.clientY - svg.getBoundingClientRect().top)))));
   read(0);
+  if (balloon) pair.after(measured);
   const legend = make("div");
   legend.className = "legend";
   for (const [name, text, color] of [["temp", "Temperature", "temp"], ["wet", "Wet-bulb", "ink"], ["dew", "Dewpoint", "dew"],
@@ -661,14 +678,16 @@ function fillProfile({ list = [] }) {
   table.append(cells(make("tr"), ["Model", "Height, m", "Temp, °C", "Wet-bulb, °C", "Dewpoint, °C", ...Object.values(water).map(name => `${name}, g/kg`)], "th"));
   for (const key of scored) s[key].height.forEach((height, i) => table.append(cells(make("tr"),
     [names.source[key], height, s[key].temp[i], s[key].wet[i], s[key].dew[i], ...Object.keys(water).map(name => s[key][name][i] ?? "–")])));
+  balloon?.height.forEach((height, i) => table.append(cells(make("tr"),
+    ["Balloon", height, balloon.temp[i], balloon.wet[i], balloon.dew[i], ...Object.keys(water).map(() => "–")])));
   numbers.className = "numbers";
   holder.append(table);
   numbers.append(make("summary", "Show the numbers"), holder);
-  el("profile").append(make("p", `Heights are above the model's ground.${s.temp == null ? "" : " The large red dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} These are the models' own 6-hour forecasts, not measurements of the air. Levels are about 200 to 300 m apart${zoomed ? ", shown by the small dots" : ""}, so a shallow cold layer can be missing.`), numbers);
+  el("profile").append(make("p", `Heights are above the ${balloon ? "ground of each model or launch site" : "model's ground"}.${s.temp == null ? "" : " The large red dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} ${balloon ? "The thin lines are" : "These are"} the models' own 6-hour forecasts, not measurements of the air. ${balloon ? "Balloons don't measure rain, snow, graupel or cloud water. Model levels" : "Levels"} are about 200 to 300 m apart${zoomed ? ", shown by the small dots" : ""}, so a shallow cold layer can be missing.`), numbers);
 }
 const tall = () => top < full ? 340 : 230;
 const levelY = height => 8 + (1 - height / top) * tall(), levelAt = y => (1 - (y - 8) / tall()) * top;
-function sketch(box, model, title, fields, low, high, gap, unit, dot) {
+function sketch(box, model, title, fields, low, high, gap, unit, dot, balloon) {
   const width = box.clientWidth / 2 - 4, left = 24;
   const x = v => left + (v - low) / (high - low) * (width - left - 10);
   const svg = svgNode("svg", { height: tall() + 44, role: "img", "aria-label": `${title} by height. The numbers are in the table below.` });
@@ -682,11 +701,11 @@ function sketch(box, model, title, fields, low, high, gap, unit, dot) {
   const colors = { wet: "ink", cloud: "quiet" }, clip = svgNode("clipPath", { id: title.replaceAll(" ", "-") });
   clip.append(svgNode("rect", { x: left - 1, y: 0, width: width - left + 1, height: tall() + 10 }));
   svg.append(clip);
-  for (const name of [...fields].reverse()) {
+  for (const [from, name] of [...(balloon ? ["temp", "dew"].map(name => [balloon, name]) : []), ...[...fields].reverse().map(name => [model, name])]) {
     let path = "", last;
     const dots = [];
-    model.height.forEach((height, i) => {
-      const v = model[name][i], held = [i - 1, i, i + 1].some(j => model[name][j]);
+    from.height.forEach((height, i) => {
+      const v = from[name][i], held = [i - 1, i, i + 1].some(j => from[name][j]);
       // Nothing is drawn where there is none.
       if (name in water && !held) { last = null; return; }
       if (v == null || (last && last[0] >= top)) return;
@@ -696,10 +715,10 @@ function sketch(box, model, title, fields, low, high, gap, unit, dot) {
       path += `${last ? "L" : "M"}${x(at[1])},${levelY(at[0])}`;
       last = at;
       // Zoomed in, dots show how few levels there are.
-      if (top < full && height <= top && at[1] >= low) dots.push(svgNode("circle", { cx: x(at[1]), cy: levelY(height), r: 2.5, fill: `var(--${colors[name] ?? name})` }));
+      if (from === model && top < full && height <= top && at[1] >= low) dots.push(svgNode("circle", { cx: x(at[1]), cy: levelY(height), r: 2.5, fill: `var(--${colors[name] ?? name})` }));
     });
-    svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${colors[name] ?? name})`, "stroke-width": 2,
-      "clip-path": `url(#${clip.id})`, "stroke-linejoin": "round", "stroke-dasharray": dashes[name] ?? "none" }), ...dots);
+    svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${colors[name] ?? name})`,
+      ...(from === balloon ? { "stroke-width": 6, opacity: 0.35 } : { "stroke-width": 2, "stroke-dasharray": dashes[name] ?? "none" }), "clip-path": `url(#${clip.id})`, "stroke-linejoin": "round" }), ...dots);
   }
   if (dot != null) svg.append(svgNode("circle", { cx: x(dot), cy: levelY(0), r: 5, fill: "#e4002b", stroke: "var(--bg)", "stroke-width": 1.5 }));
   svg.append(svgNode("line", { class: "cursor", x1: left, x2: width, y1: 0, y2: 0, stroke: "var(--quiet)" }));

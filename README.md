@@ -107,6 +107,12 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   precipitation have none. They use the same grid points as the scores, or the chart for the airport,
   and pressure levels every 25 mb up to 400 mb. Heights are worked out from pressure, temperature and
   humidity, and are within about 10 m of the models' own. Each time takes about 110 MB of downloads.
+- **Weather balloon soundings** come from the National Weather Service's coded reports, for 00 and 12
+  UTC. They are drawn with HRRR and GFS at the launch sites, and at the airport if a site within 60 km
+  has one. The reports have the levels where temperature or humidity changes direction, about 30 below
+  400 mb. Heights are worked out as for the models. At launch sites, model points are picked by height
+  as for the airport chart. If the soundings are missing, the profiles are made again at the next
+  refresh.
 - **Station markers** are thinned out where stations with the same type crowd together. The
   scores use every station.
 - **Fronts, highs and lows** are analyzed by NOAA's Weather Prediction Center (WPC) every

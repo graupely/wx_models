@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from wx_models import asos, clock, models, mrms, profiles, satellite, scores, station, wpc
+from wx_models import asos, balloons, clock, models, mrms, profiles, satellite, scores, station, wpc
 from wx_models.files import save
 from wx_models.view import PLOT_NAME
 
@@ -20,7 +20,7 @@ HRRR_HOURS = 48
 PAST_STEP = 3  # hours between valid times
 PAST_LENGTHS = (1, 3, 6, 12, 18, 24, 36, 48, 72, 96, 120, 168, 240)
 PLOT_WORKERS = 4
-DOWNLOAD_NAME = re.compile(r"(hrrr|gfs|mrms)_[a-z]+_\d{8}_|(asos|wpc)_\d{8}_|goes_[a-z]+_\d{8}_")
+DOWNLOAD_NAME = re.compile(r"(hrrr|gfs|mrms)_[a-z]+_\d{8}_|(asos|wpc|balloons)_\d{8}_|goes_[a-z]+_\d{8}_")
 # product, source, valid time, forecast length, region
 Map = tuple[str, str, datetime, int, str]
 
@@ -146,11 +146,13 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
 
 
 def _make_profiles(valid: datetime, data: Path, output: Path, airport: str) -> None:
-    if profiles.path_for(output, valid).exists():
+    if profiles.finished(profiles.path_for(output, valid), valid):
         return
     asos.download(valid, data)
     for model in models.MODELS:
         models.download_ptype(model, valid, profiles.FXX, data)
+    if valid.hour in balloons.LAUNCH_HOURS:
+        _try(partial(balloons.download, valid, data))
     chart = output / f"series_{airport}.json"
     place = json.loads(chart.read_text()).get("place") if chart.exists() else None
     profiles.make(valid, data, output, airport, place)
