@@ -46,6 +46,12 @@ def vapor_pressure(celsius: np.ndarray) -> np.ndarray:
     return 6.112 * np.exp(17.67 * celsius / (celsius + 243.5))
 
 
+def dewpoint(celsius: np.ndarray, humidity: np.ndarray) -> np.ndarray:
+    """Return the dewpoint in Celsius, from relative humidity in %. Bone dry air counts as 1%."""
+    ratio = np.log(vapor_pressure(celsius) * np.clip(humidity, 1, 100) / 100 / 6.112)
+    return 243.5 * ratio / (17.67 - ratio)
+
+
 def wet_bulb(celsius: np.ndarray, humidity: np.ndarray, pressure: np.ndarray) -> np.ndarray:
     """Return the wet-bulb temperature in Celsius, from relative humidity in % and mb."""
     vapor = vapor_pressure(celsius) * np.clip(humidity, 0, 100) / 100
@@ -120,6 +126,7 @@ def _profile(fields: dict[tuple[str, int], np.ndarray], i: int) -> dict:
         "ground": round(float(fields["orog", 0][i])),
         "height": np.maximum(heights(celsius, humidity, pressure), 2).round().astype(int).tolist(),
         "temp": celsius.round(1).tolist(),
+        "dew": dewpoint(celsius, humidity).round(1).tolist(),
         "wet": wet_bulb(celsius, humidity, pressure).round(1).tolist(),
     }
     for name, short in WATER.items():  # grams in each kilogram of air

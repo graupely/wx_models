@@ -42,6 +42,12 @@ def test_wet_bulb():
     assert profiles.wet_bulb(20.0, 50.0, 700.0) < found[0] - 0.5
 
 
+def test_dewpoint():
+    found = profiles.dewpoint(np.array([20.0, 10.0, -5.0, 0.0]), np.array([50.0, 100.0, 80.0, 0.0]))
+    assert found[:3] == pytest.approx([9.3, 10.0, -7.9], abs=0.1)
+    assert np.isfinite(found[3])
+
+
 def test_heights_follow_the_standard_atmosphere():
     pressure = np.array([1013.25, 850, 700, 500])
     celsius = np.array([15, 5.5, -4.6, -21.2])
@@ -124,4 +130,5 @@ def test_profile_starts_at_the_ground(made):
     assert len(profile["height"]) == 3 and profile["height"][0] == 2  # 1000 and 925 mb are below it
     assert profile["height"] == sorted(profile["height"])
     assert profile["rain"] == [None, 0.1, 0.1]
-    assert all(wet <= temp for wet, temp in zip(profile["wet"], profile["temp"], strict=True))
+    lines = zip(profile["dew"], profile["wet"], profile["temp"], strict=True)
+    assert all(dew <= wet <= temp for dew, wet, temp in lines)

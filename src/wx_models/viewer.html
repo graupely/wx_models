@@ -10,7 +10,8 @@
         --quiet: light-dark(#666, #9c9c9c); --grid: light-dark(#e2e2e2, #333);
         --line: light-dark(#bbb, #555); --on: light-dark(#111, #f2f2f2); --on-ink: light-dark(#fff, #111);
         --observed: var(--ink); --hrrr: light-dark(#257de0, #338ced); --gfs: light-dark(#f47230, #e76624);
-        --rain: light-dark(#008a17, #0aac23); --snow: var(--hrrr); --graupel: #e24d8b }
+        --rain: light-dark(#008a17, #0aac23); --snow: var(--hrrr); --graupel: #e24d8b;
+        --temp: light-dark(#ec4647, #eb6263); --dew: light-dark(#6a4ce2, #9887ef) }
 :root[data-theme=light] { color-scheme: light }
 :root[data-theme=dark] { color-scheme: dark }
 * { box-sizing: border-box; min-width: 0 }
@@ -580,7 +581,9 @@ function fillProfile({ list = [] }) {
   const s = list.find(s => s.id === station);
   if (!s) return;
   const values = field => scored.flatMap(key => s[key][field].filter((v, i) => v != null && s[key].height[i] <= TOP + 300));
-  const temps = [...values("temp"), ...values("wet"), s.temp ?? 0, 0];
+  // Very dry air would squeeze the rest, so its dewpoint can run off the chart.
+  const least = Math.min(...values("temp")) - 10, dry = values("dew").some(v => v < least);
+  const temps = [...values("temp"), ...values("dew").map(v => Math.max(v, least)), s.temp ?? 0, 0];
   const cold = Math.floor(Math.min(...temps) / 10) * 10, warm = Math.max(5, Math.ceil(Math.max(...temps) / 5) * 5);
   const most = Math.max(0.05, ...Object.keys(water).flatMap(values));
   const gap = [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5].find(size => most / size <= 3) ?? 10, full = Math.ceil(most / gap) * gap;
@@ -600,12 +603,12 @@ function fillProfile({ list = [] }) {
     part.append(make("h3", `${names.source[key]}: ${typeNames[model.type]}${verdict}`),
       make("p", `Its ground is at ${model.ground.toLocaleString("en-US")} m.`), charts, level);
     charts.append(
-      sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet"], cold, warm, warm - cold > 40 ? 20 : 10, "°C", s.temp),
+      sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet", "dew"], cold, warm, warm - cold > 40 ? 20 : 10, "°C", s.temp),
       sketch(charts, model, `${names.source[key]} rain, snow, graupel and cloud water`, Object.keys(water), 0, full, gap, "g/kg"));
     readers.push(height => {
       const i = model.height.reduce((a, h, j) => Math.abs(h - height) < Math.abs(model.height[a] - height) ? j : a, 0);
       const held = Object.keys(water).filter(name => model[name][i] > 0).map(name => `${water[name].toLowerCase()} ${model[name][i]}`);
-      level.textContent = `${model.height[i].toLocaleString("en-US")} m up: ${celsius(model.temp[i])}, wet-bulb ${celsius(model.wet[i])}. `
+      level.textContent = `${model.height[i].toLocaleString("en-US")} m up: ${celsius(model.temp[i])}, wet-bulb ${celsius(model.wet[i])}, dewpoint ${celsius(model.dew[i])}. `
         + (i ? held.length ? `${held.join(", ")} g/kg.` : "Nothing in the air." : "");
     });
   });
@@ -618,7 +621,7 @@ function fillProfile({ list = [] }) {
   read(0);
   const legend = make("div");
   legend.className = "legend";
-  for (const [name, text, color] of [["temp", "Temperature", "ink"], ["wet", "Wet-bulb", "ink"],
+  for (const [name, text, color] of [["temp", "Temperature", "temp"], ["wet", "Wet-bulb", "ink"], ["dew", "Dewpoint", "dew"],
     ...Object.entries(water).map(([name, text]) => [name, text, name === "cloud" ? "quiet" : name])]) {
     const item = make("i"), line = svgNode("svg", { width: 26, height: 10, "aria-hidden": "true" });
     line.append(svgNode("line", { x1: 0, x2: 24, y1: 5, y2: 5, stroke: `var(--${color})`, "stroke-width": 2, "stroke-dasharray": dashes[name] ?? "none" }));
@@ -628,13 +631,13 @@ function fillProfile({ list = [] }) {
   }
   pair.before(legend);
   const table = make("table"), numbers = make("details"), holder = make("div");
-  table.append(cells(make("tr"), ["Model", "Height, m", "Temp, °C", "Wet-bulb, °C", ...Object.values(water).map(name => `${name}, g/kg`)], "th"));
+  table.append(cells(make("tr"), ["Model", "Height, m", "Temp, °C", "Wet-bulb, °C", "Dewpoint, °C", ...Object.values(water).map(name => `${name}, g/kg`)], "th"));
   for (const key of scored) s[key].height.forEach((height, i) => table.append(cells(make("tr"),
-    [names.source[key], height, s[key].temp[i], s[key].wet[i], ...Object.keys(water).map(name => s[key][name][i] ?? "–")])));
+    [names.source[key], height, s[key].temp[i], s[key].wet[i], s[key].dew[i], ...Object.keys(water).map(name => s[key][name][i] ?? "–")])));
   numbers.className = "numbers";
   holder.append(table);
   numbers.append(make("summary", "Show the numbers"), holder);
-  el("profile").append(make("p", `Heights are above the model's ground.${s.temp == null ? "" : " The dot is the station's temperature."} These are the models' own 6-hour forecasts, not measurements of the air. Levels are about 200 to 300 m apart, so a shallow cold layer can be missing.`), numbers);
+  el("profile").append(make("p", `Heights are above the model's ground.${s.temp == null ? "" : " The dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} These are the models' own 6-hour forecasts, not measurements of the air. Levels are about 200 to 300 m apart, so a shallow cold layer can be missing.`), numbers);
 }
 const levelY = height => 8 + (1 - height / TOP) * 230, levelAt = y => (1 - (y - 8) / 230) * TOP;
 function sketch(box, model, title, fields, low, high, gap, unit, dot) {
@@ -648,7 +651,9 @@ function sketch(box, model, title, fields, low, high, gap, unit, dot) {
     svgNode("line", { x1: x(n * gap), x2: x(n * gap), y1: 8, y2: 238, stroke: n === 0 ? "var(--ink)" : "var(--grid)" }),
     svgNode("text", { x: x(n * gap), y: 254, "text-anchor": "middle" }, unit === "g/kg" ? +(n * gap).toFixed(2) : n * gap));
   svg.append(svgNode("text", { x: (left + width) / 2, y: 270, "text-anchor": "middle" }, `${unit}, by height in km`));
-  const colors = { temp: "ink", wet: "ink", cloud: "quiet" };
+  const colors = { wet: "ink", cloud: "quiet" }, clip = svgNode("clipPath", { id: title.replaceAll(" ", "-") });
+  clip.append(svgNode("rect", { x: left - 1, y: 0, width: width - left + 1, height: 240 }));
+  svg.append(clip);
   for (const name of [...fields].reverse()) {
     let path = "", last;
     model.height.forEach((height, i) => {
@@ -663,7 +668,7 @@ function sketch(box, model, title, fields, low, high, gap, unit, dot) {
       last = at;
     });
     svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${colors[name] ?? name})`, "stroke-width": 2,
-      "stroke-linejoin": "round", "stroke-dasharray": dashes[name] ?? "none" }));
+      "clip-path": `url(#${clip.id})`, "stroke-linejoin": "round", "stroke-dasharray": dashes[name] ?? "none" }));
   }
   if (dot != null) svg.append(svgNode("circle", { cx: x(dot), cy: levelY(0), r: 5, fill: "#e4002b", stroke: "var(--bg)", "stroke-width": 1.5 }));
   svg.append(svgNode("line", { class: "cursor", x1: left, x2: width, y1: 0, y2: 0, stroke: "var(--quiet)" }));
