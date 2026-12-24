@@ -62,7 +62,7 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.station, "save_series", lambda *args: None)
     monkeypatch.setattr(module.scores, "update", lambda *args, **options: True)
     monkeypatch.setattr(module.profiles, "make", lambda valid, data, output, *args: module.save(
-        module.profiles.path_for(output, valid), b'{"balloons":62}'))  # fmt: skip
+        module.profiles.path_for(output, valid), b'{"version":2,"balloons":62}'))  # fmt: skip
     monkeypatch.setattr(module.balloons, "download", lambda *args: None)
     plotted = []
 
@@ -140,6 +140,32 @@ def test_forecast_maps_are_only_made_again_for_a_new_run(tmp_path, no_downloads,
     monkeypatch.setattr(module.models, "latest_run", lambda model, hours, now, every=6: newer)
     module.refresh(tmp_path, output, "KLMO", NOW)
     assert {item[2] for item in no_downloads} >= {item[2] for item in ahead}
+
+
+def no_run(model, hours, now, every=6):
+    raise ValueError(f"No complete {model} run")
+
+
+def test_without_a_new_run_the_forecast_maps_are_kept(tmp_path, no_downloads, monkeypatch, capsys):
+    output = tmp_path / "output"
+    module.refresh(tmp_path, output, "KLMO", NOW)
+    ahead = next(item for item in no_downloads if item[2] > NOW + timedelta(hours=12))
+    past = map_path(output, "accum", "mrms", NOW.replace(hour=18), 6, "us")
+    past.unlink()
+    monkeypatch.setattr(module.models, "latest_run", no_run)
+    no_downloads.clear()
+    assert not module.refresh(tmp_path, output, "KLMO", NOW)
+    assert past.exists() and map_path(output, *ahead).exists()
+    assert {source for _, source, *_ in no_downloads} == {"mrms"}
+    assert json.loads((output / "forecast.json").read_text())["run"] == "20261223_12"
+    assert "Skipped: no new forecast maps" in capsys.readouterr().err
+
+
+def test_first_refresh_without_a_run_makes_past_maps(tmp_path, no_downloads, monkeypatch):
+    monkeypatch.setattr(module.models, "latest_run", no_run)
+    assert not module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
+    assert no_downloads and all(valid <= NOW for _, _, valid, _, _ in no_downloads)
+    assert not (tmp_path / "output" / "forecast.json").exists()
 
 
 def test_one_failure_does_not_stop_the_rest(tmp_path, no_downloads, monkeypatch, capsys):

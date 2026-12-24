@@ -165,3 +165,14 @@ def test_hrrr_runs_are_joined_only_when_they_differ(monkeypatch):
     assert station.latest_runs(NOW) == {"hrrr": [NOW, newest[6]], "gfs": [newest[6]]}
     newest[1] = newest[6]
     assert station.latest_runs(NOW)["hrrr"] == [newest[6]]
+
+
+def test_a_model_without_a_complete_run_is_left_out(monkeypatch, capsys):
+    def latest_run(model, hours, now, every=6):
+        if model == "gfs":
+            raise ValueError("No complete GFS run was found among the last 5")
+        return NOW
+
+    monkeypatch.setattr(models, "latest_run", latest_run)
+    assert station.latest_runs(NOW) == {"hrrr": [NOW], "gfs": []}
+    assert "No complete GFS run" in capsys.readouterr().err

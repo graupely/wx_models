@@ -91,19 +91,39 @@ def _plot(item: Map, data: Path, output: Path) -> None:
     {"ptype": plot_ptype, "accum": plot_accum}[product](*rest, data, output, region)
 
 
+def _newest_run(now: datetime) -> datetime | None:
+    """Return the newest run that both models have finished, or None if there is none."""
+    try:
+        # The older of the two, so that both models' totals start together.
+        return min(
+            models.latest_run("hrrr", HRRR_HOURS, now), models.latest_run("gfs", AHEAD_HOURS, now)
+        )
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"Skipped: no new forecast maps. {error}", file=sys.stderr)
+        return None
+
+
+def _shown_run(output: Path) -> datetime | None:
+    """Return the run that the forecast maps in *output* are from, if any."""
+    path = output / "forecast.json"
+    if not path.exists():
+        return None
+    run = datetime.strptime(json.loads(path.read_text())["run"], "%Y%m%d_%H")
+    return run.replace(tzinfo=timezone.utc)
+
+
 def refresh(data: Path, output: Path, airport: str, now: datetime | None = None) -> bool:
     """Download and plot what is missing, and remove maps that are out of date."""
     now = now or datetime.now(timezone.utc)
     until = now - timedelta(hours=1, minutes=15)
-    # The older of the two, so that both models' totals start together.
-    run = min(
-        models.latest_run("hrrr", HRRR_HOURS, now), models.latest_run("gfs", AHEAD_HOURS, now)
-    )
+    newest = _newest_run(now)
+    run = newest or _shown_run(output)  # without a new run, the maps of the last one are kept
     past = maps_for(past_pairs(until), observed=True)
-    ahead = maps_for(ahead_pairs(run, now), observed=False)
+    ahead = maps_for(ahead_pairs(run, now), observed=False) if run else []
     todo = [item for item in past if not _finished(output, item, observed=True)]
     past_times = sorted({valid for _, _, valid, _, _ in todo})
-    todo += [item for item in ahead if not _finished(output, item, observed=False)]
+    if newest:
+        todo += [item for item in ahead if not _finished(output, item, observed=False)]
 
     jobs = {}
     for product, source, valid, fxx, _ in todo:
@@ -118,7 +138,7 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
             jobs[("ptype", *key)] = partial(models.download_ptype, *key, data)
             jobs[("weather", *key)] = partial(models.download_weather, *key, data)
     with ThreadPoolExecutor(8) as pool:
-        done = list(pool.map(_try, jobs.values()))
+        done = [newest is not None, *pool.map(_try, jobs.values())]
     for valid in past_times:
         done.append(_try(partial(wpc.download, valid, data)))
         done.append(_try(partial(asos.download, valid, data)))
@@ -140,8 +160,9 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     _remove_old(output, [*past, *ahead])
     for path in set(output.glob("profiles_*.json")) - {profiles.path_for(output, v) for v in times}:
         path.unlink()
-    content = {"made": int(now.timestamp()), "run": f"{run:%Y%m%d_%H}"}
-    save(output / "forecast.json", json.dumps(content).encode())
+    if run:
+        content = {"made": int(now.timestamp()), "run": f"{run:%Y%m%d_%H}"}
+        save(output / "forecast.json", json.dumps(content).encode())
     return all(done)
 
 

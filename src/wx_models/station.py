@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,9 +21,9 @@ PAST_HOURS, AHEAD_HOURS = 24, 48
 MPH_PER_KNOT = 1.15078
 MPH_PER_MS = 2.23694
 # HRRR winds follow its Lambert grid, which is turned from true north away from 97.5 W.
+HRRR_CENTER, HRRR_TURN = -97.5, math.sin(math.radians(38.5))
 # Ground this many meters off changes the temperature by about 1 F, and more near mountains.
 MAX_HEIGHT_GAP = 100
-HRRR_CENTER, HRRR_TURN = -97.5, math.sin(math.radians(38.5))
 
 _HOURLY_PRECIP = re.compile(r" P(\d{4})\b")
 _GAUGE_OUT = re.compile(r" PNO\b")
@@ -172,12 +173,20 @@ def forecast(
 def latest_runs(now: datetime) -> dict[str, list[datetime]]:
     """Return the runs to chart for each model, newest first.
 
-    HRRR starts every hour, but only its 6-hourly runs reach two days ahead.
+    HRRR starts every hour, but only its 6-hourly runs reach two days ahead. A model without a
+    complete run has none, so that the other one and the reports are still charted.
     """
-    newest = models.latest_run("hrrr", models.MODELS["hrrr"].max_fxx, now, every=1)
-    long = models.latest_run("hrrr", models.MODELS["hrrr"].long_max_fxx, now)
-    gfs = models.latest_run("gfs", models.MODELS["gfs"].hourly_to, now)
-    return {"hrrr": [newest, long] if newest > long else [long], "gfs": [gfs]}
+
+    def find(model: str, hours: int, every: int = 6) -> set[datetime]:
+        try:
+            return {models.latest_run(model, hours, now, every=every)}
+        except ValueError as error:
+            print(f"Skipped: {error}", file=sys.stderr)
+            return set()
+
+    hrrr, gfs = models.MODELS["hrrr"], models.MODELS["gfs"]
+    runs = find("hrrr", hrrr.max_fxx, every=1) | find("hrrr", hrrr.long_max_fxx)
+    return {"hrrr": sorted(runs, reverse=True), "gfs": sorted(find("gfs", gfs.hourly_to))}
 
 
 def save_series(

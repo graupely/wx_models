@@ -21,8 +21,8 @@ from wx_models.verify import GridMatcher
 FXX = 6  # forecast length in hours
 NEAR_FREEZING = 3  # Celsius
 MAX_BALLOON_KM = 60  # how far a sounding can be from the airport that it is shown for
-GROUND_NAMES = ("sp", "orog", "2t", "2r")
-WATER = {"cloud": "clwmr", "rain": "rwmr", "snow": "snmr", "graupel": "grle"}
+WATER = {"cloud": "clwmr", "ice": "icmr", "rain": "rwmr", "snow": "snmr", "graupel": "grle"}
+VERSION = 2  # of what is in a file. Older ones are made again.
 GAS_CONSTANT, GRAVITY = 287.05, 9.80665
 
 _TENTHS = re.compile(r" T([01])(\d{3})[01]\d{3}\b")
@@ -45,6 +45,19 @@ def temperature_in_metar(metar: str) -> float | None:
 def vapor_pressure(celsius: np.ndarray) -> np.ndarray:
     """Return the vapor pressure in mb at which air is saturated over water."""
     return 6.112 * np.exp(17.67 * celsius / (celsius + 243.5))
+
+
+def _saturation(model: str, celsius: np.ndarray) -> np.ndarray:
+    """Return the vapor pressure in mb that a model's relative humidity is a share of.
+
+    HRRR's is over water. GFS's is over ice below -20 C, and shifts to water up to freezing.
+    """
+    water = vapor_pressure(celsius)
+    if model == "hrrr":
+        return water
+    ice = 6.112 * np.exp(22.46 * celsius / (celsius + 272.62))
+    share = np.clip((celsius + 20) / 20, 0, 1)
+    return share * water + (1 - share) * ice
 
 
 def dewpoint(celsius: np.ndarray, humidity: np.ndarray) -> np.ndarray:
@@ -96,7 +109,10 @@ def _fields(
     found = {}
     for path in paths:
         for message in _messages(path):
-            key = eccodes.codes_get(message, "shortName"), eccodes.codes_get(message, "level")
+            name = eccodes.codes_get(message, "shortName")
+            if name == "unknown" and eccodes.codes_get(message, "parameterNumber") == 82:
+                name = "icmr"  # HRRR's cloud ice, which ecCodes has no name for
+            key = name, eccodes.codes_get(message, "level")
             if only and key[0] != only:
                 continue
             found[key] = eccodes.codes_get_values(message)[points]
@@ -114,7 +130,7 @@ def _point_by_height(
     return around[0 if gap[0] <= MAX_HEIGHT_GAP else gap.argmin()]
 
 
-def _profile(fields: dict[tuple[str, int], np.ndarray], i: int) -> dict:
+def _profile(model: str, fields: dict[tuple[str, int], np.ndarray], i: int) -> dict:
     """Return one station's profile, from 2 m above the model's ground up."""
     surface = fields["sp", 0][i] / 100
     levels = sorted({level for name, level in fields if name == "t" and level < surface})[::-1]
@@ -124,7 +140,14 @@ def _profile(fields: dict[tuple[str, int], np.ndarray], i: int) -> dict:
 
     pressure = np.array([surface, *levels])
     celsius = np.array([fields["2t", 2][i], *column("t")]) - 273.15
-    humidity = np.array([fields["2r", 2][i], *column("r")])
+    # HRRR's relative humidity at 2 m does not fit its own dewpoint there, so that is used.
+    vapor = np.array(
+        [
+            vapor_pressure(fields["2d", 2][i] - 273.15),
+            *(column("r") / 100 * _saturation(model, celsius[1:])),
+        ]
+    )
+    humidity = np.minimum(100 * vapor / vapor_pressure(celsius), 100)
     profile = {
         "ground": round(float(fields["orog", 0][i])),
         "height": np.maximum(heights(celsius, humidity, pressure), 2).round().astype(int).tolist(),
@@ -190,10 +213,13 @@ def _balloon_for(
 
 
 def finished(path: Path, valid: datetime) -> bool:
-    """Whether the profiles were made, with balloons if there are launches at that hour."""
+    """Whether this version of the profiles was made, with balloons if there are launches at that hour."""
     if not path.exists():
         return False
-    return valid.hour not in balloons.LAUNCH_HOURS or bool(json.loads(path.read_text()).get("balloons"))
+    content = json.loads(path.read_text())
+    if content.get("version") != VERSION:
+        return False
+    return valid.hour not in balloons.LAUNCH_HOURS or bool(content.get("balloons"))
 
 
 def make(
@@ -258,11 +284,11 @@ def make(
                 "at": {name: spots[i] for name, spots in places.items() if spots[i]},
                 **({"balloon": balloon} if balloon else {}),
                 **{
-                    model: {"type": int(types[i]), **_profile(fields, i)}
+                    model: {"type": int(types[i]), **_profile(model, fields, i)}
                     for model, (types, fields) in found.items()
                 },
             }
         )
-    content = {"airport": airport, "balloons": len(launches), "stations": rows}
+    content = {"version": VERSION, "airport": airport, "balloons": len(launches), "stations": rows}
     text = json.dumps(content, separators=(",", ":"))
     return save(path_for(output, valid), text.encode())

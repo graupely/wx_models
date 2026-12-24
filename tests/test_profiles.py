@@ -48,6 +48,17 @@ def test_dewpoint():
     assert np.isfinite(found[3])
 
 
+def test_gfs_humidity_is_over_ice_when_cold(made):
+    # Air at -30 C that is saturated over ice has 75% of what it can hold over water.
+    cold = np.array([-30.0, -10.0, 5.0])
+    share = profiles._saturation("gfs", cold) / profiles.vapor_pressure(cold)
+    assert share == pytest.approx([0.75, 0.95, 1], abs=0.01)
+    assert (profiles._saturation("hrrr", cold) == profiles.vapor_pressure(cold)).all()
+    hrrr, gfs = made["KLMO"]["hrrr"], made["KLMO"]["gfs"]
+    assert hrrr["temp"] == gfs["temp"] and hrrr["temp"][-1] < -10
+    assert gfs["dew"][-1] < hrrr["dew"][-1] - 0.3 and gfs["wet"][-1] < hrrr["wet"][-1]
+
+
 def test_heights_follow_the_standard_atmosphere():
     pressure = np.array([1013.25, 850, 700, 500])
     celsius = np.array([15, 5.5, -4.6, -21.2])
@@ -57,11 +68,12 @@ def test_heights_follow_the_standard_atmosphere():
 
 @pytest.mark.parametrize("model", ["hrrr", "gfs"])
 def test_download_profile_asks_for_every_level(model, tmp_path, requests_mock):
-    levels = {}
+    levels, ice = {}, "CIMIXR" if model == "hrrr" else "ICMR"
+    names = ("TMP", "RH", "CLMR", "RWMR", "SNMR", "GRLE", ice)
     for _, url, wanted in models._profile_files(model):
         url = url.format(run=VALID.replace(hour=6), fxx=6)
-        fields = [f"{n}:{p} mb" for p in wanted for n in ("TMP", "RH", "CLMR", "RWMR", "SNMR", "GRLE")]
-        fields += ["PRES:surface", "HGT:surface", "TMP:2 m above ground", "RH:2 m above ground"]
+        fields = [f"{n}:{p} mb" for p in wanted for n in names]
+        fields += ["PRES:surface", "HGT:surface", "TMP:2 m above ground", "DPT:2 m above ground"]
         index = [f"{i}:{i * 10}:d=x:{field}:6 hour fcst:" for i, field in enumerate(fields)]
         requests_mock.get(url + ".idx", text="\n".join(index))
         requests_mock.get(
@@ -72,7 +84,7 @@ def test_download_profile_asks_for_every_level(model, tmp_path, requests_mock):
     assert sorted(level for some in levels.values() for level in some) == list(range(400, 1001, 25))
     # Parts arrive at the same time, but are saved in order.
     starts = [int(part.split(b"-")[0]) for part in paths[0].read_bytes().split(b"bytes=")[1:]]
-    assert starts == sorted(starts) and len(starts) == len(levels[next(iter(levels))]) * 6 + 4
+    assert starts == sorted(starts) and len(starts) == len(levels[next(iter(levels))]) * 7 + 4
 
 
 def test_places_on_map():
@@ -94,7 +106,7 @@ def made(tmp_path, monkeypatch):
         one = np.ones(len(points))
         found = {(models.PTYPE_FIELDS[c][1], 0): 0 * one for c in models.PTYPE_FIELDS}
         found[models.PTYPE_FIELDS["Rain"][1], 0] = one
-        found |= {("sp", 0): 90000 * one, ("2t", 2): 275 * one, ("2r", 2): 90 * one}
+        found |= {("sp", 0): 90000 * one, ("2t", 2): 275 * one, ("2d", 2): 273.65 * one}
         found["orog", 0] = np.where(points == 0, 2000.0, 1000.0)
         if only:
             return {("orog", 0): found["orog", 0]}
@@ -139,7 +151,8 @@ def test_profile_starts_at_the_ground(made):
     assert profile["ground"] == 1000  # not the closest point, which is 1000 m too high
     assert len(profile["height"]) == 3 and profile["height"][0] == 2  # 1000 and 925 mb are below it
     assert profile["height"] == sorted(profile["height"])
-    assert profile["rain"] == [None, 0.1, 0.1]
+    assert profile["rain"] == profile["ice"] == [None, 0.1, 0.1]
+    assert profile["dew"][0] == 0.5  # the model's own at 2 m
     lines = zip(profile["dew"], profile["wet"], profile["temp"], strict=True)
     assert all(dew <= wet <= temp for dew, wet, temp in lines)
 
@@ -156,8 +169,10 @@ def test_soundings_are_shown_at_their_site_and_near_the_airport(made):
 def test_profiles_are_only_finished_with_their_balloons(tmp_path):
     path = tmp_path / "profiles.json"
     assert not profiles.finished(path, VALID)
-    path.write_text('{"balloons":0}')
+    path.write_text('{"balloons":62}')  # from before there were versions
+    assert not profiles.finished(path, VALID)
+    path.write_text(f'{{"version":{profiles.VERSION},"balloons":0}}')
     assert not profiles.finished(path, VALID)
     assert profiles.finished(path, VALID.replace(hour=6))
-    path.write_text('{"balloons":62}')
+    path.write_text(f'{{"version":{profiles.VERSION},"balloons":62}}')
     assert profiles.finished(path, VALID)

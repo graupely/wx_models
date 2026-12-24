@@ -10,7 +10,7 @@
         --quiet: light-dark(#666, #9c9c9c); --grid: light-dark(#e2e2e2, #333);
         --line: light-dark(#bbb, #555); --on: light-dark(#111, #f2f2f2); --on-ink: light-dark(#fff, #111);
         --observed: var(--ink); --hrrr: light-dark(#257de0, #338ced); --gfs: light-dark(#f47230, #e76624);
-        --rain: light-dark(#008a17, #0aac23); --snow: var(--hrrr); --graupel: #e24d8b;
+        --rain: light-dark(#008a17, #0aac23); --snow: var(--hrrr); --graupel: #e24d8b; --ice: light-dark(#a87900, #d3a01d);
         --temp: light-dark(#ec4647, #eb6263); --dew: light-dark(#6a4ce2, #9887ef) }
 :root[data-theme=light] { color-scheme: light }
 :root[data-theme=dark] { color-scheme: dark }
@@ -37,6 +37,8 @@ button:disabled { opacity: .35; cursor: default }
 .map button { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 0; cursor: zoom-in }
 .map.large { grid-column: 1 / -1 }
 .map.large button { width: max(100%, 1170px); cursor: zoom-out }
+.map .enlarge, .map.large .enlarge { position: sticky; left: 0; width: auto; min-height: 44px; padding: 0 12px; font-size: 14px;
+  border: 1px solid var(--line); border-radius: 4px; margin: 6px 0 2px; cursor: pointer }
 .map button:focus-visible { outline-offset: -3px }
 img { display: block; width: 100%; height: auto; background: #fff }
 .map img + img { position: absolute; inset: 0; background: none }
@@ -100,6 +102,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
   #overlays button { font-size: 14px; padding: 0 2px }
   #maps { padding: 8px 0 }
   #maps p { padding: 16px 12px }
+  .map .enlarge, .map.large .enlarge { left: 12px; margin-left: 12px }
   #card { padding: 4px 12px 24px }
   #profile { padding: 0 12px }
   #each-reading span { order: -1; width: 100% }
@@ -149,7 +152,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
     station reported a type and HRRR or GFS had another one or none, where both were right between -3 and 3°C, and the
     airport. Squares are where weather balloons are launched, for 00 and 12 UTC, with what the balloon measured drawn
     under the forecasts. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
-    profile. There are none for dry stations where a model had precipitation.</p>
+    profile, or use the button under a map to enlarge it. There are none for dry stations where a model had precipitation.</p>
     <p id="key-length">GFS starts every 6 hours, and so do the HRRR runs that go past 18 hours. When no run has exactly the
     forecast length you pick, the map uses the next longer one: its last hours for a total, or the type at its end. The
     map's title says so.</p>
@@ -396,8 +399,21 @@ function drawMap(key, { file, overlays }, stations) {
   }
   if (stations.length) button.append(drawRings(key, stations));
   box.append(button);
+  // Where rings are close together, a tap on the map opens a station, so there is a button too.
+  const enlarge = stations.length ? make("button") : null;
+  if (enlarge) {
+    enlarge.className = "enlarge";
+    enlarge.addEventListener("click", () => {
+      toggle(large, key);
+      size();
+      box.scrollLeft = (button.offsetWidth - box.clientWidth) / 2;
+      enlarge.scrollIntoView({ block: "nearest" });
+    });
+    box.append(enlarge);
+  }
   const size = () => {
     box.classList.toggle("large", large.has(key));
+    if (enlarge) enlarge.textContent = `${large.has(key) ? "Shrink" : "Enlarge"} the ${names.source[key]} map`;
     button.setAttribute("aria-label", `${label}, ${large.has(key) ? "shrink" : "enlarge"}`);
   };
   size();
@@ -582,8 +598,8 @@ function drawProfile({ note, list, airport: home }) {
 }
 
 // Left: temperature. Right: water and ice in the air. Both models share the scales.
-const water = { rain: "Rain", snow: "Snow", graupel: "Graupel", cloud: "Cloud water" };
-const dashes = { graupel: "7 3", cloud: "2 3", wet: "5 3" };
+const water = { rain: "Rain", snow: "Snow", graupel: "Graupel", cloud: "Cloud water", ice: "Cloud ice" };
+const dashes = { graupel: "7 3", cloud: "2 3", ice: "8 3 2 3", wet: "5 3" };
 // The tops to choose from, in meters, and how far apart to label heights. Lower ones zoom in.
 const tops = { 5000: 1000, 2000: 500, 1000: 200 }, full = 5000;
 let top = full;
@@ -631,7 +647,7 @@ function fillProfile({ list = [] }) {
       make("p", `Its ground is at ${model.ground.toLocaleString("en-US")} m.`), charts, level);
     charts.append(
       sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet", "dew"], cold, warm, step, "°C", s.temp, balloon),
-      sketch(charts, model, `${names.source[key]} rain, snow, graupel and cloud water`, Object.keys(water), 0, wettest, gap, "g/kg"));
+      sketch(charts, model, `${names.source[key]} rain, snow, graupel, cloud water and cloud ice`, Object.keys(water), 0, wettest, gap, "g/kg"));
     readers.push(height => {
       const i = model.height.reduce((a, h, j) => Math.abs(h - height) < Math.abs(model.height[a] - height) ? j : a, 0);
       const held = Object.keys(water).filter(name => model[name][i] > 0).map(name => `${water[name].toLowerCase()} ${model[name][i]}`);
@@ -683,7 +699,7 @@ function fillProfile({ list = [] }) {
   numbers.className = "numbers";
   holder.append(table);
   numbers.append(make("summary", "Show the numbers"), holder);
-  el("profile").append(make("p", `Heights are above the ${balloon ? "ground of each model or launch site" : "model's ground"}.${s.temp == null ? "" : " The large red dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} ${balloon ? "The thin lines are" : "These are"} the models' own 6-hour forecasts, not measurements of the air. ${balloon ? "Balloons don't measure rain, snow, graupel or cloud water. Model levels" : "Levels"} are about 200 to 300 m apart${zoomed ? ", shown by the small dots" : ""}, so a shallow cold layer can be missing.`), numbers);
+  el("profile").append(make("p", `Heights are above the ${balloon ? "ground of each model or launch site" : "model's ground"}.${s.temp == null ? "" : " The large red dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} ${balloon ? "The thin lines are" : "These are"} the models' own 6-hour forecasts, not measurements of the air. ${balloon ? "Balloons don't measure rain, snow, graupel or clouds. Model levels" : "Levels"} are about 200 to 300 m apart${zoomed ? ", shown by the small dots" : ""}, so a shallow cold layer can be missing.`), numbers);
 }
 const tall = () => top < full ? 340 : 230;
 const levelY = height => 8 + (1 - height / top) * tall(), levelAt = y => (1 - (y - 8) / tall()) * top;
@@ -1053,14 +1069,15 @@ function drawAirport() {
   el("latest").textContent = last ? `${degrees(last)}, wind ${wind(last)}${last.wind >= 1 ? " mph" : ""}. Reported ${dayMinute(last.ms)}.` : "There are no recent reports.";
   el("low").textContent = `Overnight low predicted: ${predicted(nights, (a, b) => a < b)}.`;
   el("high").textContent = `Daytime high predicted: ${predicted(days, (a, b) => a > b)}.`;
-  const runs = key => airport.runs[key].map(run => String(new Date(run * 1000).getUTCHours()).padStart(2, "0")).join(" and ")
+  const runs = key => !airport.runs[key].length ? "" : airport.runs[key].map(run => String(new Date(run * 1000).getUTCHours()).padStart(2, "0")).join(" and ")
     + (airport.runs[key].length > 1 ? " UTC runs" : " UTC run");
-  el("runs").textContent = `Updated ${dayMinute(now)}. HRRR is from the ${runs("hrrr")}, GFS from the ${runs("gfs")}.`;
+  el("runs").textContent = `Updated ${dayMinute(now)}. ${["hrrr", "gfs"].map(key =>
+    runs(key) ? `${lines[key]} is from the ${runs(key)}.` : `${lines[key]} has no complete recent run.`).join(" ")}`;
   // HRRR ends before GFS, so both are added up to where the first one ends.
   const ends = ["hrrr", "gfs"].flatMap(key => inRange(key).at(-1)?.ms ?? []), until = Math.min(end, ...ends);
   const total = key => inRange(key).filter(row => row.ms > now && row.ms <= until).reduce((sum, row) => sum + row.precip, 0);
   el("legend").replaceChildren(...Object.keys(lines).map(key => {
-    const span = make("span", key === "observed" ? "Observed" : `${lines[key]}: ${inches(total(key))} over ${Math.round((until - now) / HOUR)} hours`);
+    const span = make("span", key === "observed" ? "Observed" : !airport.runs[key].length ? `${lines[key]}: no recent run` : `${lines[key]}: ${inches(total(key))} over ${Math.round((until - now) / HOUR)} hours`);
     span.style.setProperty("--c", `var(--${key})`);
     return span;
   }));
