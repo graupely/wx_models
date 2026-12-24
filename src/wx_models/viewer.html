@@ -514,7 +514,11 @@ function getProfiles(valid) {
     fetch(profileFiles[valid]).then(r => {
       if (!r.ok) throw new Error(r.status);
       return r.json();
-    }).then(found => { profiles.set(valid, found); }, () => {
+    }).then(found => {
+      // Profiles from before cloud ice was added stay until they are made again.
+      for (const s of found.stations) for (const key of scored) s[key].ice ??= s[key].height.map(() => null);
+      profiles.set(valid, found);
+    }, () => {
       profiles.set(valid, { note: "The profiles did not load. Check your connection, then pick another time and come back." });
     }).then(() => {
       if (el("valid").value === valid && hasProfiles(valid, el("fxx").value)) show();
