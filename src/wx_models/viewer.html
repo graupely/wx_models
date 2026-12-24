@@ -39,6 +39,14 @@ button:disabled { opacity: .35; cursor: default }
 img { display: block; width: 100%; height: auto; background: #fff }
 .map img + img { position: absolute; inset: 0; background: none }
 #maps p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
+#card { align-self: start; padding: 0 0 12px }
+#card h2 { font-size: 16px; margin: 0 }
+#card table { margin: 6px 0; max-width: none }
+#card .closer { font-weight: 700 }
+#maps #card p { margin: 6px 0; padding: 0; border: 0; font-size: 14px }
+#each-measure { margin: 8px 0 }
+#each-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 14px; font-variant-numeric: tabular-nums }
+#each-reading span { min-width: 250px }
 #airport, #scores { padding: 12px 16px 32px; max-width: 1100px }
 #airport h1 { font-size: 22px; line-height: 1.2; margin: 0 }
 #airport h2, #scores h2 { font-size: 16px; margin: 20px 0 0 }
@@ -77,6 +85,8 @@ img { display: block; width: 100%; height: auto; background: #fff }
   #switches button { flex: 1; padding: 0 6px }
   #maps { padding: 8px 0 }
   #maps p { padding: 16px 12px }
+  #card { padding: 4px 12px 24px }
+  #each-reading span { order: -1; width: 100% }
   #airport, #scores { padding: 12px 12px 32px }
 }
 </style>
@@ -122,14 +132,29 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <p id="key-length">GFS starts every 6 hours, and so do the HRRR runs that go past 18 hours. When no run has exactly the
     forecast length you pick, the map uses the next longer one: its last hours for a total, or the type at its end. The
     map's title says so.</p>
+    <p id="key-card">Scores under the maps are for this one forecast. Placement is 1 when an amount is in the right places
+    and 0 when it is all in the wrong ones, and a miss of up to 40 miles counts as partly right. The typical miss is the
+    average difference from MRMS where either had 0.01 inches. A score is left out where there was too little to judge.
+    Types count a mix once, and the legends on the maps count it under each of its types, so they can differ a little.</p>
     <p>Times are Mountain time. Model runs are named by their start in UTC.</p>
   </details>
   <main id="maps"></main>
 </section>
 <section id="scores" hidden>
   <p id="score-times"></p>
+  <h2 id="each-title"></h2>
+  <select id="each-measure" aria-label="Score to show"></select>
+  <div class="legend"><span style="--c: var(--hrrr)">HRRR</span><span style="--c: var(--gfs)">GFS</span></div>
+  <div id="each-chart"></div>
+  <div id="each-reading">
+    <button id="each-back" aria-label="Earlier time">&#8249;</button>
+    <button id="each-next" aria-label="Later time">&#8250;</button>
+    <span aria-live="polite"></span>
+    <button id="each-maps">Show its maps</button>
+  </div>
+  <p id="each-tally"></p>
   <div id="score-totals">
-    <div class="legend"><span style="--c: var(--hrrr)">HRRR</span><span style="--c: var(--gfs)">GFS</span></div>
+    <h2>All of them together, by forecast length</h2>
     <div id="score-panels"></div>
     <p>Each score is for the last 6 hours of the forecast, against MRMS for the same hours. The 1 and 3 hour scores are
     for 1 and 3 hours, so they are drawn apart. GFS only starts every 6 hours, so those come from the end of its 6-hour
@@ -166,6 +191,7 @@ const bundles = __BUNDLES__;
 const forecast = __FORECAST__;
 const airport = __SERIES__;
 const scores = __SCORES__;
+const cards = __CARDS__;
 const names = {
   view: { past: "Analysis", ahead: "Forecast", scores: "Scores", airport: airport ? airport.name.split("/")[0] : "" },
   place: { us: "U.S.", colorado: "Colorado" },
@@ -181,6 +207,7 @@ const format = options => {
   return ms => f.format(ms);
 };
 const dayHour = format({ weekday: "short", month: "short", day: "numeric", hour: "numeric" });
+const monthDay = format({ month: "short", day: "numeric" });
 const shortHour = format({ weekday: "short", hour: "numeric" });
 const mountainHour = format({ hour: "2-digit", hourCycle: "h23" });
 const dayMinute = format({ weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
@@ -259,7 +286,7 @@ function setImage(image, file) {
 let wanted;
 function listTimes() {
   const all = choices(), atScores = state.view === "scores";
-  const lengths = [...new Set(atScores ? scoredLengths("types") : mapLengths(all))].sort((a, b) => a - b);
+  const lengths = [...new Set(atScores ? scoredLengths(state.product === "accum" ? "amounts" : "types") : mapLengths(all))].sort((a, b) => a - b);
   const length = lengths.includes(+el("fxx").value) ? +el("fxx").value : lengths.includes(6) ? 6 : lengths[0];
   el("fxx").replaceChildren(...lengths.map(v => new Option(`${v}-hour forecast`, v)));
   el("fxx").value = length;
@@ -386,7 +413,7 @@ function show() {
   el("view").hidden = views.length < 2;
   el("airport").hidden = !atAirport;
   el("scores").hidden = !atScores;
-  el("fxx-row").hidden = state.view !== "past" && !(atScores && state.product === "ptype");
+  el("fxx-row").hidden = state.view !== "past" && !atScores;
   memory.set("shown", { ...state, wanted, fxx: el("fxx").value, at: Date.now() });
   for (const id of ["valid", "fxx"]) {
     el(`${id}-back`).disabled = el(id).selectedIndex <= 0;
@@ -409,6 +436,7 @@ function show() {
     el(`key-${key}`).hidden = button.hidden || !drawn.has(key);
   }
   el("overlays").hidden = [...el("overlays").children].every(button => button.hidden);
+  el("key-card").hidden = state.view !== "past" || !cards[state.place];
   el("key-length").hidden = state.view !== "past";
   el("key-stations").hidden = state.product !== "ptype" || state.view !== "past";
   const shown = inUse.filter(key => !hidden.has(key));
@@ -417,7 +445,7 @@ function show() {
     const found = find(key, valid, fxx);
     return found ? drawMap(key, found)
       : make("p", `There is no ${names.source[key]} map for this time. Its forecasts stop before then, or the run was not ready yet.`);
-  }));
+  }), ...(state.view === "past" ? drawCard(valid, +fxx) : []));
   for (const [key, left] of scrolled) if (el(`map-${key}`)) el(`map-${key}`).scrollLeft = left;
   // Fetch the maps for the times on either side, so stepping feels immediate.
   for (const by of [-1, 1]) {
@@ -431,11 +459,53 @@ function show() {
   }
 }
 
+// The scores of the maps on show. Bold is the closer model.
+function drawCard(valid, fxx) {
+  const amounts = state.product === "accum", kind = amounts ? "amounts" : "types";
+  const values = scored.map(key => {
+    const map = find(key, valid, fxx);
+    return cards[state.place]?.[kind]?.[key]?.[valid]?.[map?.fxx];
+  });
+  if (!values.some(Boolean)) return [];
+  const box = make("div"), when = dayHour(time(valid));
+  box.id = "card";
+  box.append(make("h2", "Scores of these forecasts"), make("p", amounts
+    ? `For the ${fxx} hour${fxx > 1 ? "s" : ""} to ${when}, against MRMS.` : `Against station reports at ${when}.`));
+  const offBy = ratio => Math.abs(Math.log(Math.max(ratio, 1e-6))), low = value => -value;
+  // Each row has a label, how to write it, and how far off a value is.
+  const rows = amounts ? [["Total compared with MRMS", ratio => percent(wetter(ratio)), offBy],
+    ...scores.thresholds.map(limit => [`Placement, ${inch(limit)} or more`, share, low]),
+    ["Typical miss", value => value == null ? "–" : `${value.toFixed(2)} in`, value => value]]
+    : ["caught", "right when forecast"].flatMap(what =>
+      ["Rain", "Snow", "Freezing rain", "Ice pellets"].map(type => [`${type}, ${what}`, whole, low]));
+  const table = make("table");
+  table.className = "types";
+  table.append(cells(make("tr"), ["", ...scored.map(key => names.source[key])], "th"));
+  rows.forEach(([label, text, far], i) => {
+    const pair = values.map(v => v?.[i] ?? null);
+    if (pair.every(v => v == null)) return;
+    const line = make("tr"), texts = pair.map(text);
+    line.append(make("th", label));
+    pair.forEach((v, j) => {
+      const cell = make("td", texts[j]), other = pair[1 - j];
+      if (v != null && other != null && texts[0] !== texts[1] && far(v) < far(other)) cell.className = "closer";
+      line.append(cell);
+    });
+    table.append(line);
+  });
+  if (table.rows.length > 1) box.append(table,
+    make("p", "Bold did better this time. One forecast can't show which model is better in general."));
+  else box.append(make("p", "There was too little precipitation to judge."));
+  return [box];
+}
+
 const scoredLengths = kind => [...new Set(scored.flatMap(key =>
   Object.keys(scores[kind][state.place]?.[key] ?? {}).map(Number)))].sort((a, b) => a - b);
 const spread = (score, text) => score?.low == null ? "" : `${text(score.low)} to ${text(score.high)}`;
 const wetter = ratio => ratio == null ? null : 100 * (ratio - 1);
 const percent = value => value == null ? "–" : `${value > 0 ? "+" : ""}${Math.round(value)}%`;
+const whole = value => value == null ? "–" : `${Math.round(value * 100)}%`;
+const inch = limit => limit === 1 ? "1 inch" : `${limit} inches`;
 const share = value => value == null ? "–" : value.toFixed(2);
 
 function drawScores() {
@@ -446,8 +516,107 @@ function drawScores() {
   el("score-totals").hidden = !amounts;
   el("score-types").hidden = amounts;
   el("score-mountains").hidden = state.place !== "colorado";
+  drawEach();
   if (amounts) drawTotals(); else drawTypes();
 }
+
+// One point for each forecast of the length picked at the top.
+let eachPicked;
+const measured = { accum: 0, ptype: 0 };
+function eachMeasures() {
+  return state.product === "accum"
+    ? [["Total compared with MRMS", ratio => percent(wetter(ratio))],
+      ...scores.thresholds.map(limit => [`Placement score, ${inch(limit)} or more`, share])]
+    : ["Rain", "Snow", "Freezing rain", "Ice pellets"].map(type => [`${type} in the right places`, whole]);
+}
+function drawEach() {
+  const amounts = state.product === "accum", fxx = +el("fxx").value, { valids } = scores.each;
+  const measures = eachMeasures(), pick = measured[state.product], [title, text] = measures[pick];
+  const found = scores.each[amounts ? "amounts" : "types"][state.place] ?? {}, total = amounts && !pick;
+  const series = Object.fromEntries(scored.map(key => {
+    const rows = found[key]?.[fxx] ?? (!amounts && fxx < 6 ? found[key]?.[6] : null) ?? [];
+    return [key, valids.map((_, i) => rows[i]?.[pick] ?? null)];
+  }));
+  el("each-title").textContent = `Each ${fxx}-hour forecast`;
+  el("each-measure").replaceChildren(...measures.map(([label], i) => new Option(label, i)));
+  el("each-measure").value = pick;
+  if (!valids.includes(eachPicked)) eachPicked = valids.at(-1);
+
+  const box = el("each-chart"), width = box.clientWidth, left = 48, height = 200;
+  const from = time(valids[0]), to = Math.max(time(valids.at(-1)), from + 24 * HOUR);
+  const x = ms => left + 8 + (ms - from) / (to - from) * (width - left - 18);
+  // A total can be many times too high, so the axis stops at three times MRMS.
+  const [low, high, gap] = total ? [-100, 200, 100] : [0, 1, 0.25];
+  const scale = value => total ? Math.min(high, wetter(value)) : value;
+  const y = v => 10 + (high - v) / (high - low) * (height - 38);
+  const svg = svgNode("svg", { height, role: "img", "aria-label": `${title}, for each forecast. Use the buttons below to read them.` });
+  for (let v = low; v <= high; v += gap)
+    svg.append(svgNode("line", { x1: left, x2: width, y1: y(v), y2: y(v), stroke: total && v === 0 ? "var(--ink)" : "var(--grid)" }),
+      svgNode("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }, total ? percent(v) : amounts ? v : whole(v)));
+  const cursor = svgNode("line", { y1: 10, y2: height - 28, stroke: "var(--quiet)" });
+  svg.append(cursor);
+  const days = (to - from) / HOUR / 24, every = Math.max(1, Math.ceil(days / (width / 90)));
+  let day = 0;
+  for (let ms = Math.ceil(from / HOUR) * HOUR; ms <= to; ms += HOUR)
+    if (localHour(ms) === 0 && day++ % every === 0)
+      svg.append(svgNode("text", { x: Math.min(x(ms), width - 24), y: height - 8, "text-anchor": "middle" }, monthDay(ms)));
+  for (const key of ["gfs", "hrrr"]) {
+    let path = "", before = null;
+    const dots = [];
+    valids.forEach((valid, i) => {
+      const v = series[key][i], ms = time(valid);
+      if (v == null) return;
+      path += `${before != null && ms - before <= 6 * HOUR ? "L" : "M"}${x(ms)},${y(scale(v))}`;
+      before = ms;
+      dots.push(svgNode("circle", { cx: x(ms), cy: y(scale(v)), r: days > 12 ? 2.5 : 4, fill: `var(--${key})` }));
+    });
+    svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${key})`, "stroke-width": 1.5 }), ...dots);
+  }
+  const point = event => {
+    const at = event.clientX - svg.getBoundingClientRect().left;
+    eachPicked = valids.reduce((a, b) => Math.abs(x(time(b)) - at) < Math.abs(x(time(a)) - at) ? b : a);
+    readEach();
+  };
+  svg.addEventListener("pointermove", point);
+  svg.addEventListener("pointerdown", point);
+  box.replaceChildren(svg);
+
+  readEach = () => {
+    const i = valids.indexOf(eachPicked), at = x(time(eachPicked));
+    cursor.setAttribute("x1", at);
+    cursor.setAttribute("x2", at);
+    const parts = scored.filter(key => series[key].some(v => v != null)).map(key => `${names.source[key]} ${text(series[key][i])}`);
+    document.querySelector("#each-reading span").textContent = `${dayHour(time(eachPicked))}: ${parts.length ? parts.join(", ") : "no scores"}`;
+    el("each-back").disabled = i <= 0;
+    el("each-next").disabled = i === valids.length - 1;
+    el("each-maps").hidden = !plots.some(p => p.view === "past" && p.valid === eachPicked);
+  };
+  readEach();
+
+  const far = value => total ? Math.abs(Math.log(Math.max(value, 1e-6))) : -value;
+  const both = valids.map((_, i) => scored.map(key => series[key][i])).filter(pair => pair.every(v => v != null));
+  const won = [0, 1].map(j => both.filter(pair => far(pair[j]) < far(pair[1 - j])).length);
+  el("each-tally").textContent = (both.length
+    ? `HRRR did better ${won[0]} time${won[0] === 1 ? "" : "s"} and GFS ${won[1]}, of ${both.length} that both have a score for. ` : "")
+    + (amounts ? `Each point scores the last ${Math.min(fxx, 6)} hour${fxx > 1 ? "s" : ""} of a forecast. The scores under a map are for all the hours that it shows.`
+      : "In the right places means: of all stations where a type was reported or forecast, the share where it was both.")
+    + (total ? " Points at the top edge can be higher." : "")
+    + " Times with too little precipitation to judge are left out.";
+}
+let readEach = () => {};
+el("each-measure").addEventListener("change", event => { measured[state.product] = +event.target.value; drawEach(); });
+for (const [id, by] of [["each-back", -1], ["each-next", 1]]) el(id).addEventListener("click", () => {
+  const { valids } = scores.each;
+  eachPicked = valids[valids.indexOf(eachPicked) + by] ?? eachPicked;
+  readEach();
+});
+el("each-maps").addEventListener("click", () => {
+  state.view = "past";
+  wanted = time(eachPicked);
+  listTimes();
+  show();
+  scrollTo(0, 0);
+});
 
 function withRange(score, text) {
   const range = spread(score, text);
@@ -456,7 +625,6 @@ function withRange(score, text) {
 
 function drawTotals() {
   const lengths = scoredLengths("amounts"), of = (key, fxx) => scores.amounts[state.place]?.[key]?.[fxx];
-  const inch = limit => limit === 1 ? "1 inch" : `${limit} inches`;
   const panels = [["Total compared with MRMS", sums => sums?.total[0], ratio => percent(wetter(ratio))],
     ...scores.thresholds.map((limit, i) => [`Placement score, ${inch(limit)} or more`, sums => sums?.placement[i], share])];
   el("score-panels").replaceChildren(...panels.map(([title]) => { const box = make("div"); box.append(make("h2", title)); return box; }));
@@ -520,7 +688,6 @@ function drawTotals() {
 
 function drawTypes() {
   const fxx = +el("fxx").value, kinds = ["Dry", "Rain", "Snow", "Freezing rain", "Ice pellets"], order = [1, 2, 3, 4, 0];
-  const part100 = value => value == null ? "–" : `${Math.round(value * 100)}%`;
   // As on the maps, the shortest GFS forecast stands in for its type at 1 and 3 hours.
   const used = Object.fromEntries(scored.map(key => {
     const found = scores.types[state.place]?.[key] ?? {}, length = !found[fxx] && fxx < 6 ? 6 : fxx;
@@ -535,7 +702,7 @@ function drawTypes() {
     const line = make("tr");
     line.append(make("th", kinds[type]));
     for (const [, name] of measures) for (const key of scored) {
-      const { length, sums } = used[key], score = sums?.[name][type - 1], cell = make("td", part100(score?.value));
+      const { length, sums } = used[key], score = sums?.[name][type - 1], cell = make("td", whole(score?.value));
       if (score?.low != null) cell.append(make("small", `${Math.round(score.low * 100)}–${Math.round(score.high * 100)}`));
       if (score?.better && length === fxx) cell.className = "right";
       line.append(cell);

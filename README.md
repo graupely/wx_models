@@ -83,6 +83,10 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   so that every length has a run and no hour counts twice. MRMS often misses snow in the mountains.
 - **Scores of types** count each station once, by the type first in the order above. So they can
   differ slightly from the POD and FAR on the maps, where a mix counts towards each of its types.
+- **Scores of single forecasts** are shown with the Analysis maps, over all the hours that a map
+  shows, and as a chart on the Scores tab. The map scores are in `output/map_scores.jsonl`, which is
+  cleaned up with the maps and never added to the others. The typical miss is the mean absolute
+  difference from MRMS over boxes where either had 0.01 inches.
 - **HRRR and GFS** are only compared over times for which both have a score.
 - **95% ranges of scores** come from drawing whole days at random 4,000 times, as places and hours in
   one storm are not independent. They need 10 days with the amount or type. To say that one model is

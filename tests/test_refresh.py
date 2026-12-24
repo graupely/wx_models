@@ -35,9 +35,11 @@ def test_a_longer_forecast_stands_in_where_no_run_fits():
 
 def test_only_times_that_every_run_length_fits_are_scored(tmp_path, no_downloads, monkeypatch):
     scored = []
-    monkeypatch.setattr(module.scores, "update", lambda times, *args: scored.extend(times) or True)
+    monkeypatch.setattr(module.scores, "update", lambda times, *args, for_maps=False: scored.append(times) or True)
     module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
-    assert [valid.hour for valid in scored] == [18, 0, 6, 12, 18]
+    combined, for_maps = scored
+    assert [valid.hour for valid in combined] == [18, 0, 6, 12, 18]
+    assert [valid.hour for valid in for_maps] == [18, 21, 0, 3, 6, 9, 12, 15, 18]
 
 
 def test_ahead_pairs_use_one_run():
@@ -58,7 +60,7 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.asos, "download", lambda *args: None)
     monkeypatch.setattr(module.satellite, "download", lambda *args: None)
     monkeypatch.setattr(module.station, "save_series", lambda *args: None)
-    monkeypatch.setattr(module.scores, "update", lambda *args: True)
+    monkeypatch.setattr(module.scores, "update", lambda *args, **options: True)
     plotted = []
 
     class Pool:

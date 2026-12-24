@@ -19,6 +19,8 @@ from wx_models.files import save
 from wx_models.verify import GridMatcher, count_types
 
 FILE = "scores.jsonl"
+# Scores of the maps on the page, over all the hours that each shows. Kept as long as the maps.
+MAPS_FILE = "map_scores.jsonl"
 TIME = "%Y%m%d_%H"
 SUMMARY_DAYS = 30
 # A score needs this many boxes or station reports, and its 95% range this many days with some.
@@ -96,10 +98,14 @@ def score_amounts(
     def total(values: np.ndarray, mask: np.ndarray) -> float:
         return round(float((np.nan_to_num(values) * area)[mask].sum()), 4)
 
+    either = wet["forecast", THRESHOLDS[0]] | wet["observed", THRESHOLDS[0]]
+
     return {
         region: {
             "forecast": total(forecast, mask),
             "observed": total(observed, mask),
+            "miss": total(np.where(either, np.abs(forecast - observed), 0), mask),
+            "wet": total(either, mask),
             "levels": [
                 {
                     "error": total((shares["forecast", x] - shares["observed", x]) ** 2, mask),
@@ -114,8 +120,18 @@ def score_amounts(
     }
 
 
-def cases(model: str, valid: datetime, lengths: Iterable[int]) -> list[tuple[str, int]]:
-    """List what a model can be scored on at one time: amounts or types, and how far ahead."""
+def cases(
+    model: str, valid: datetime, lengths: Iterable[int], for_maps: bool = False
+) -> list[tuple[str, int]]:
+    """List what a model can be scored on at one time: amounts or types, and how far ahead.
+
+    On maps, a longer forecast can stand in for the types of one that no run fits.
+    """
+    if for_maps:
+        leads = {fxx: models.lead(model, valid, fxx) for fxx in lengths}
+        return [("amounts", fxx) for fxx, lead in leads.items() if lead] + [
+            ("types", lead) for lead in dict.fromkeys(leads.values()) if lead
+        ]
     return [("amounts", fxx) for fxx in lengths if models.lead(model, valid, fxx)] + [
         ("types", fxx) for fxx in lengths if models.MODELS[model].has(valid, fxx)
     ]
@@ -125,8 +141,13 @@ def _key(record: dict) -> tuple:
     return record["model"], record["valid"], record["kind"], record["fxx"]
 
 
+def _hours(fxx: int, for_maps: bool) -> int:
+    """Return over how many hours the amounts of a forecast are scored."""
+    return fxx if for_maps else min(fxx, PERIOD_HOURS)
+
+
 def _score(
-    model: str, valid: datetime, todo: list[tuple[str, int]], data: Path
+    model: str, valid: datetime, todo: list[tuple[str, int]], data: Path, for_maps: bool = False
 ) -> tuple[list[dict], list[str]]:
     """Return a record for each case and region, and what went wrong."""
     records, problems, observed = [], [], {}
@@ -134,7 +155,7 @@ def _score(
     for kind, fxx in todo:
         try:
             if kind == "amounts":
-                hours = min(fxx, PERIOD_HOURS)
+                hours = _hours(fxx, for_maps)
                 if hours not in observed:
                     lats, lons, amount = mrms.read_accum(valid, hours, data)
                     lons, lats = np.meshgrid(lons, lats)
@@ -163,19 +184,29 @@ def read(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def update(times: Iterable[datetime], lengths: Iterable[int], data: Path, path: Path) -> bool:
+def update(
+    times: Iterable[datetime],
+    lengths: Iterable[int],
+    data: Path,
+    path: Path,
+    for_maps: bool = False,
+) -> bool:
     """Score every forecast for some times that was not scored yet, and add them to a file.
 
-    The maps' data must be there. What else is needed is downloaded.
+    The maps' data must be there. What else is needed is downloaded. With *for_maps*, amounts
+    are scored over all the hours of a forecast, and other times are removed from the file.
     """
     records = read(path)
+    if for_maps:
+        shown = {f"{valid:{TIME}}" for valid in times}
+        records = [record for record in records if record["valid"] in shown]
     known = {_key(record) for record in records}
     jobs = []
     for valid in times:
         for model in models.MODELS:
             todo = [
                 (kind, fxx)
-                for kind, fxx in cases(model, valid, lengths)
+                for kind, fxx in cases(model, valid, lengths, for_maps)
                 if (model, f"{valid:{TIME}}", kind, fxx) not in known
             ]
             if todo:
@@ -188,10 +219,10 @@ def update(times: Iterable[datetime], lengths: Iterable[int], data: Path, path: 
         except (OSError, RuntimeError, ValueError):
             pass  # reported when it is read
 
-    hours = {(valid, min(fxx, PERIOD_HOURS)) for _, valid, todo in jobs for _, fxx in todo}
+    hours = {(valid, _hours(fxx, for_maps)) for _, valid, todo in jobs for _, fxx in todo}
     wanted = [("mrms", valid, length, data) for valid, length in sorted(hours)]
     wanted += [
-        ("amounts", model, valid, min(fxx, PERIOD_HOURS), data, fxx)
+        ("amounts", model, valid, _hours(fxx, for_maps), data, fxx)
         for model, valid, todo in jobs
         for kind, fxx in todo
         if kind == "amounts"
@@ -202,10 +233,11 @@ def update(times: Iterable[datetime], lengths: Iterable[int], data: Path, path: 
             list(pool.map(download, wanted))
         regions()  # may download the outlines, once
         with ProcessPoolExecutor(min(WORKERS, len(jobs))) as pool:
-            for future in [pool.submit(_score, *job, data) for job in jobs]:
+            for future in [pool.submit(_score, *job, data, for_maps) for job in jobs]:
                 new, wrong = future.result()
                 records += new
                 problems += wrong
+    if jobs or for_maps:
         save(path, "".join(f"{json.dumps(record)}\n" for record in records).encode())
     for problem in problems:
         print(f"Not scored: {problem}", file=sys.stderr)
@@ -291,10 +323,54 @@ def _ratios(kind: str, days: list[list[dict]]) -> dict[str, list[_Ratio]]:
     counts = np.array(daily(lambda r: np.array(r["counts"])))
     types = range(1, counts.shape[1])
     reported, forecast = counts.sum(axis=2), counts.sum(axis=1)
+    either = reported + forecast - counts.diagonal(axis1=1, axis2=2)
     return {
         "caught": [_Ratio(counts[:, i, i], reported[:, i], reported[:, i]) for i in types],
         "right": [_Ratio(counts[:, i, i], forecast[:, i], forecast[:, i]) for i in types],
+        "overlap": [_Ratio(counts[:, i, i], either[:, i], either[:, i]) for i in types],
     }
+
+
+def _values(record: dict, names: Iterable[str]) -> list[float | None]:
+    """Return the scores of a single forecast, or None where there was too little to judge."""
+    ratios = _ratios(record["kind"], [[record]])
+    return [part.summary()["value"] for name in names for part in ratios[name]]
+
+
+def cards(path: Path) -> dict:
+    """Return the scores of each map, by region, kind, model, valid time and length."""
+    found = {}
+    for record in read(path):
+        keys = [record[name] for name in ("region", "kind", "model", "valid")]
+        if record["kind"] == "amounts":
+            values = _values(record, ("total", "placement"))
+            enough = record["wet"] and values[0] is not None
+            values.append(round(record["miss"] / record["wet"], 4) if enough else None)
+        else:
+            values = _values(record, ("caught", "right"))
+        place = found
+        for key in keys:
+            place = place.setdefault(key, {})
+        place[record["fxx"]] = values
+    return found
+
+
+def _each(records: list[dict]) -> dict:
+    """Return the scores of single forecasts: by region, model and length, one per valid time."""
+    valids = sorted({record["valid"] for record in records})
+    found = {"valids": valids, "amounts": {}, "types": {}}
+    for record in records:
+        amounts = record["kind"] == "amounts"
+        series = (
+            found[record["kind"]]
+            .setdefault(record["region"], {})
+            .setdefault(record["model"], {})
+            .setdefault(record["fxx"], [None] * len(valids))
+        )
+        values = _values(record, ("total", "placement") if amounts else ("overlap",))
+        if any(value is not None for value in values):
+            series[valids.index(record["valid"])] = values
+    return found
 
 
 def _day(record: dict) -> str:
@@ -332,6 +408,7 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
             for model, by_day in group.items()
         }
         for model, scored in ratios.items():
+            scored.pop("overlap", None)  # only for single forecasts
             found = {"times": sum(len(day) for day in group[model].values())}
             others = [ratios[other] for other in ratios if other != model]
             for name, parts in scored.items():
@@ -352,5 +429,6 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
         "days": len({_day(record) for record in records}),
         "least": {"cases": LEAST_CASES, "days": LEAST_DAYS},
         "thresholds": THRESHOLDS,
+        "each": _each(records),
         **summary,
     }

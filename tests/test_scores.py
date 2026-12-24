@@ -61,11 +61,28 @@ def test_cases_give_gfs_short_amounts_but_no_types():
     assert scores.cases("hrrr", VALID, (1, 72)) == [("amounts", 1), ("types", 1)]
 
 
+def test_miss_is_averaged_where_either_had_precipitation():
+    forecast, observed = one_box(50, 100, 0.5), one_box(50, 101, 0.3)
+    observed += one_box(20, 20, 0.004)  # too little to count
+    found = scores.score_amounts(forecast, observed, {"us": np.ones(SHAPE, dtype=bool)})["us"]
+    assert found["miss"] / found["wet"] == pytest.approx(0.4, abs=0.001)
+
+
+def test_maps_are_scored_with_the_forecasts_they_show():
+    between = VALID - timedelta(hours=3)
+    assert scores.cases("gfs", between, (1, 3, 24), for_maps=True) == [
+        ("amounts", 1), ("amounts", 3), ("amounts", 24), ("types", 3), ("types", 27),
+    ]  # fmt: skip
+    assert scores.cases("hrrr", between, (48,), for_maps=True) == []
+    assert scores._hours(24, for_maps=True) == 24
+    assert scores._hours(24, for_maps=False) == 6
+
+
 def record(model, hours_ago, fxx=6, amount=1, error=1):
     valid = f"{VALID - timedelta(hours=hours_ago):{scores.TIME}}"
     level = {"error": error, "worst": 4, "forecast": 25, "observed": 25}
     return {"model": model, "valid": valid, "kind": "amounts", "fxx": fxx, "region": "us",
-            "forecast": amount, "observed": 2, "levels": [level]}  # fmt: skip
+            "forecast": amount, "observed": 2, "miss": 3, "wet": 6, "levels": [level]}  # fmt: skip
 
 
 def types(model, hours_ago, rain_right, rain_reports=10):
@@ -106,6 +123,25 @@ def test_summary_of_types(tmp_path):
     assert found["hrrr"][6]["counts"][1][1] == 14
     found = summarize(tmp_path, [types("hrrr", 0, 8)])["types"]["us"]
     assert found["hrrr"][6]["caught"][0]["value"] is None  # only 10 reports
+
+
+def test_scores_of_single_forecasts(tmp_path):
+    path = tmp_path / scores.MAPS_FILE
+    assert scores.cards(path) == {}
+    dry = record("gfs", 0)
+    dry["levels"] = [{**dry["levels"][0], "observed": 3}]  # too few boxes to judge
+    rows = [record("hrrr", 0), dry, types("hrrr", 0, 15, 20)]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    found = scores.cards(path)["us"]
+    assert found["amounts"]["hrrr"]["20261224_00"][6] == [0.5, 0.75, 0.5]
+    assert found["amounts"]["gfs"]["20261224_00"][6] == [None, None, None]
+    assert found["types"]["hrrr"]["20261224_00"][6][0] == 0.75
+
+    each = summarize(tmp_path, [*rows, record("hrrr", 12), record("gfs", 12, amount=4)])["each"]
+    assert each["valids"] == ["20261223_12", "20261224_00"]
+    assert each["amounts"]["us"]["hrrr"][6] == [[0.5, 0.75], [0.5, 0.75]]
+    assert each["amounts"]["us"]["gfs"][6] == [[2, 0.75], None]
+    assert each["types"]["us"]["hrrr"][6] == [None, [0.5, None, None, None]]  # 15 of 30
 
 
 def test_ranges_need_enough_days_with_the_event(tmp_path):
@@ -150,7 +186,7 @@ def test_update_keeps_old_scores_and_tries_failures_again(tmp_path, monkeypatch,
         def __exit__(self, *args):
             pass
 
-        def submit(self, function, model, valid, todo, data):
+        def submit(self, function, model, valid, todo, data, for_maps):
             asked.extend((model, *case) for case in todo)
             good = [case for case in todo if case != ("types", 6) or model == "hrrr"]
             rows = [{"model": model, "valid": f"{valid:{scores.TIME}}", "kind": kind, "fxx": fxx}
@@ -182,3 +218,11 @@ def test_region_outlines():
     assert regions["us"][at(41.6, -93.6)] and not regions["colorado"][at(41.6, -93.6)]
     assert not regions["us"][at(45.4, -75.7)]  # Canada
     assert not regions["us"][at(30, -75)]  # ocean
+
+
+def test_scores_of_maps_are_kept_as_long_as_the_maps(tmp_path, monkeypatch):
+    path = tmp_path / scores.MAPS_FILE
+    path.write_text("".join(json.dumps(record("hrrr", hours)) + "\n" for hours in (0, 24)))
+    monkeypatch.setattr(scores, "cases", lambda *args: [])
+    scores.update([VALID], (6,), tmp_path, path, for_maps=True)
+    assert scores.cards(path)["us"]["amounts"]["hrrr"].keys() == {"20261224_00"}

@@ -127,6 +127,9 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     # Every 6 hours, so that both models have a run for every length and no hour counts twice.
     times = sorted({valid for _, _, valid, _, _ in past if valid.hour % 6 == 0})
     done.append(scores.update(times, PAST_LENGTHS, data, output / scores.FILE))
+    times = sorted({valid for _, _, valid, _, _ in past})
+    shown = output / scores.MAPS_FILE
+    done.append(scores.update(times, PAST_LENGTHS, data, shown, for_maps=True))
     done.append(refresh_chart(data, output, airport, now))
 
     _remove_old(output, [*past, *ahead])

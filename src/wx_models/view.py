@@ -55,6 +55,7 @@ def _write_page(output: Path, page: Path, plots: list[dict], bundles: dict[str, 
         "__FORECAST__": _read_json(output / "forecast.json"),
         "__SERIES__": series and _read_json(series),
         "__SCORES__": scores.summarize(output / scores.FILE),
+        "__CARDS__": scores.cards(output / scores.MAPS_FILE),
     }.items():
         text = text.replace(name, json.dumps(value, separators=(",", ":")).replace("</", "<\\/"))
     page.write_text(text, encoding="utf-8")
