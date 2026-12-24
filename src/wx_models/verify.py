@@ -1,4 +1,4 @@
-"""Score forecast precipitation types against station reports."""
+"""Compare forecast precipitation types with station reports."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import KDTree
 
-from wx_models.categories import CATEGORIES, OTHER
+from wx_models.categories import CATEGORIES, OTHER, dominant
 
 EARTH_RADIUS_KM = 6371.0
 
@@ -55,10 +55,10 @@ def score_types(observed: Mapping, forecast: Mapping) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def verify_grid(
+def _at_stations(
     flags: Mapping[str, np.ndarray], matcher: GridMatcher, stations: pd.DataFrame
-) -> pd.DataFrame:
-    """Score gridded type flags at the stations.
+) -> tuple[dict, dict]:
+    """Return the observed and forecast flags at each station.
 
     Stations off the grid are dropped, as are reports holding a type that
     cannot be categorised, such as unknown precipitation or hail.
@@ -70,4 +70,24 @@ def verify_grid(
         for category in CATEGORIES
     }
     forecast = {category: flags[category].ravel()[index[usable]] for category in CATEGORIES}
-    return score_types(observed, forecast)
+    return observed, forecast
+
+
+def verify_grid(
+    flags: Mapping[str, np.ndarray], matcher: GridMatcher, stations: pd.DataFrame
+) -> pd.DataFrame:
+    """Score gridded type flags at the stations."""
+    return score_types(*_at_stations(flags, matcher, stations))
+
+
+def count_types(
+    flags: Mapping[str, np.ndarray], matcher: GridMatcher, stations: pd.DataFrame
+) -> np.ndarray:
+    """Count the stations by what they reported (rows) and what was forecast (columns).
+
+    Both are numbered as by ``dominant``: none, then CATEGORIES.
+    """
+    observed, forecast = _at_stations(flags, matcher, stations)
+    counts = np.zeros((len(CATEGORIES) + 1,) * 2, dtype=int)
+    np.add.at(counts, (dominant(observed), dominant(forecast)), 1)
+    return counts

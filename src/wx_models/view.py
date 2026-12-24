@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from pathlib import Path
 
+from wx_models import scores
 from wx_models.clock import MOUNTAIN
 
 OVERLAYS = ("clouds", "dry", "pressure", "freezing", "fronts")
@@ -51,6 +52,7 @@ def _write_page(output: Path, page: Path, plots: list[dict], bundles: dict[str, 
         "__BUNDLES__": bundles,
         "__FORECAST__": _read_json(output / "forecast.json"),
         "__SERIES__": series and _read_json(series),
+        "__SCORES__": scores.summarize(output / scores.FILE),
     }.items():
         text = text.replace(name, json.dumps(value, separators=(",", ":")).replace("</", "<\\/"))
     page.write_text(text, encoding="utf-8")

@@ -209,38 +209,47 @@ def download_point(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     return _download(url, fields, _path(data, model, valid, fxx, "point"))
 
 
-def _periods(model: str, valid: datetime, hours: int) -> tuple[datetime, int, int]:
+def _periods(
+    model: str, valid: datetime, hours: int, length: int | None
+) -> tuple[datetime, int, int]:
     """Return the run that covers the hours before *valid*, and where they start and end."""
-    end = lead(model, valid, hours)
+    end = lead(model, valid, length or hours)
     if end is None:
         raise ValueError(f"No {MODELS[model].name} run covers {hours} h to {valid:%Y-%m-%d %H} UTC")
     return valid - timedelta(hours=end), end - hours, end
 
 
-def download_accum(model: str, valid: datetime, hours: int, data: Path) -> list[Path]:
-    """Download what is needed for the precipitation over the *hours* before a time."""
-    run, start, end = _periods(model, valid, hours)
-    paths = []
-    for fxx in (start, end) if start else (end,):
-        paths += _download_total(model, run, fxx, data)
-    return paths
+def _parts(model: str, start: int, end: int) -> list[tuple[int, int, int]]:
+    """List the totals to add (1) or take away (-1), to cover *start* to *end* of a run."""
+    blocks = rate_blocks if MODELS[model].rate_url else lambda fxx: [(0, fxx)] if fxx else []
+    before, whole = blocks(start), blocks(end)
+    return [(1, *block) for block in whole if block not in before] + [
+        (-1, *block) for block in before if block not in whole
+    ]
 
 
-def _download_total(model: str, run: datetime, fxx: int, data: Path) -> list[Path]:
-    """Download what is needed for the precipitation since the start of a run."""
+def download_accum(
+    model: str, valid: datetime, hours: int, data: Path, length: int | None = None
+) -> list[Path]:
+    """Download what is needed for the precipitation over the *hours* before a time.
+
+    It is from the forecast that is *length* hours long, or as long as the period.
+    """
+    run, start, end = _periods(model, valid, hours, length)
     rate_url = MODELS[model].rate_url
-    if rate_url:
-        return [
-            _download(
-                rate_url.format(run=run, fxx=end),
-                [f"PRATE:surface:{start}-{end} hour ave fcst"],
-                _path(data, model, run + timedelta(hours=end), end, "rate"),
-            )
-            for start, end in rate_blocks(fxx)
-        ]
-    url = MODELS[model].url.format(run=run, fxx=fxx)
-    path = _path(data, model, run + timedelta(hours=fxx), fxx, "accum")
-    return [_download(url, [_total_field(fxx)], path)]
+    return [
+        _download(
+            (rate_url or MODELS[model].url).format(run=run, fxx=last),
+            [f"PRATE:surface:{first}-{last} hour ave fcst" if rate_url else _total_field(last)],
+            _total_path(model, run, last, data),
+        )
+        for _, first, last in _parts(model, start, end)
+    ]
+
+
+def _total_path(model: str, run: datetime, fxx: int, data: Path) -> Path:
+    product = "rate" if MODELS[model].rate_url else "accum"
+    return _path(data, model, run + timedelta(hours=fxx), fxx, product)
 
 
 def _read(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
@@ -276,32 +285,19 @@ def read_ptype(
 
 
 def read_accum(
-    model: str, valid: datetime, hours: int, data: Path
+    model: str, valid: datetime, hours: int, data: Path, length: int | None = None
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return latitudes, longitudes and precipitation in inches over the *hours* before a time."""
-    run, start, end = _periods(model, valid, hours)
-    lats, lons, total = _read_total(model, run, end, data)
-    if start:
-        # Rounding in the files can make this slightly less than nothing.
-        total = np.maximum(total - _read_total(model, run, start, data)[2], 0)
-    return lats, lons, total
-
-
-def _read_total(
-    model: str, run: datetime, fxx: int, data: Path
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return latitudes, longitudes and precipitation in inches since the start of a run."""
-    if MODELS[model].rate_url is None:
-        path = _path(data, model, run + timedelta(hours=fxx), fxx, "accum")
-        lats, lons, fields = _read(path)
-        return lats, lons, fields["tp"] / MM_PER_INCH
+    run, start, end = _periods(model, valid, hours, length)
     total = 0
-    for start, end in rate_blocks(fxx):
-        path = _path(data, model, run + timedelta(hours=end), end, "rate")
-        lats, lons, fields = _read(path)
-        (rate,) = fields.values()  # mm per second
-        total = total + rate * (end - start) * 3600
-    return lats, lons, total / MM_PER_INCH
+    for sign, first, last in _parts(model, start, end):
+        lats, lons, fields = _read(_total_path(model, run, last, data))
+        (amount,) = fields.values()
+        if MODELS[model].rate_url:
+            amount = amount * (last - first) * 3600  # from mm per second
+        total = total + sign * amount
+    # Rounding in the files can make a difference slightly less than nothing.
+    return lats, lons, np.maximum(total, 0) / MM_PER_INCH
 
 
 def has_clouds(model: str, valid: datetime, fxx: int, data: Path) -> bool:

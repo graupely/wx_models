@@ -63,3 +63,13 @@ def test_site_bundles_maps_by_day_and_leaves_extras_apart(tmp_path):
     before = (site / "past_us_accum_20261223_00_long.json").stat().st_mtime_ns
     build_site(output, site)
     assert (site / "past_us_accum_20261223_00_long.json").stat().st_mtime_ns == before
+
+
+def test_page_adds_up_scores(tmp_path):
+    (tmp_path / "accum_hrrr_20260228_18z_f006.png").touch()
+    assert "const scores = null;" in build_page(tmp_path).read_text()
+    record = {"model": "hrrr", "valid": "20260228_18", "kind": "types", "fxx": 6, "region": "us",
+              "counts": [[3, 1], [0, 2]]}  # fmt: skip
+    (tmp_path / "scores.jsonl").write_text(json.dumps(record))
+    text = build_page(tmp_path).read_text()
+    assert '"types":{"us":{"hrrr":{"6":{"counts":[[3,1],[0,2]],"times":1}}}}' in text

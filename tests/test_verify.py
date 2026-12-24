@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from wx_models.categories import CATEGORIES
-from wx_models.verify import GridMatcher, verify_grid
+from wx_models.verify import GridMatcher, count_types, verify_grid
 
 
 def test_matcher_uses_true_distance():
@@ -38,3 +38,7 @@ def test_verify_grid():
     assert scores.loc["Snow", ["tp", "fn", "fp"]].tolist() == [1, 1, 0]
     assert scores.loc["Snow", "pod"] == 0.5
     assert np.isnan(scores.loc["Ice Pellets", "pod"])
+    counts = count_types(flags, GridMatcher(lats, lons), stations)
+    # A mix counts once, as snow. The third station's snow was missed, and the second was dry.
+    assert counts.sum() == 3
+    assert (counts[2, 2], counts[2, 0], counts[0, 1]) == (1, 1, 1)

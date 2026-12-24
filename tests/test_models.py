@@ -187,6 +187,7 @@ def test_short_gfs_total_is_the_end_of_a_longer_one(tmp_path, requests_mock, wri
         requests_mock.get(url + ".idx", text=f"1:0:d=x:PRATE:surface:0-{end} hour ave fcst:")
         requests_mock.get(url, content=b"GRIB", status_code=206)
     paths = download_accum("gfs", valid, 1, tmp_path)
+    paths.sort()
     assert [path.name[-10:] for path in paths] == ["f005.grib2", "f006.grib2"]
 
     # 5 inches in 5 hours, then 2 more, or no more.
@@ -197,3 +198,11 @@ def test_short_gfs_total_is_the_end_of_a_longer_one(tmp_path, requests_mock, wri
     _, _, total = models.read_accum("gfs", valid, 1, tmp_path)
     assert np.allclose(total, [[2, 0], [2, 0]], atol=1e-3)
     assert (total >= 0).all()
+
+
+def test_the_end_of_a_long_gfs_forecast_needs_one_file(tmp_path, requests_mock):
+    url = MODELS["gfs"].rate_url.format(run=RUN, fxx=48)
+    requests_mock.get(url + ".idx", text="1:0:d=x:PRATE:surface:42-48 hour ave fcst:")
+    requests_mock.get(url, content=b"GRIB", status_code=206)
+    (path,) = download_accum("gfs", RUN + timedelta(hours=48), 6, tmp_path, 48)
+    assert path.name.endswith("f048.grib2")

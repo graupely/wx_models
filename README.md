@@ -25,6 +25,10 @@ wx-models refresh --chart          # only updates the airport's chart
 wx-models refresh --keep-days 1    # also deletes older downloads, which are about 1 GB a day
 ```
 
+Each refresh also scores the forecasts of the last day. The scores are added to
+`output/scores.jsonl`, which is never cleaned up, and the page's Scores tab adds up the last
+30 days. Keep that file if you move to another computer.
+
 `site/` is meant for a web server: `python -m http.server -d site`, for example.
 
 In the viewer, step through valid times with the left and right arrow keys, and
@@ -69,6 +73,15 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - Each station uses its report closest to the valid time, within 20 minutes, and the
   nearest grid point, within 5 km for HRRR and 20 km for GFS. The probability of detection (POD) and false alarm
   ratio (FAR) are saved as a CSV next to each type map.
+- **Scores of amounts** are for the last 6 hours of each forecast, so that all lengths are
+  compared over equally long periods, or for 1 and 3 hours at those lengths. HRRR, GFS and
+  MRMS are averaged to the same 0.25 degree boxes on land in the lower 48 states. The total is the
+  forecast sum over the MRMS sum. The placement score is the fractions skill score over
+  5 x 5 boxes, about 40 miles each way: 1 is perfect and 0 is no overlap. It is left out when fewer
+  than 20 boxes in MRMS got the amount. MRMS often misses snow in the mountains.
+- **Scores of types** count each station once, by the type first in the order above. So they can
+  differ slightly from the POD and FAR on the maps, where a mix counts towards each of its types.
+- **HRRR and GFS** are only compared over times for which both have a score.
 - **Times** on the maps and the page are Mountain time. Data files, options and the names of
   model runs use UTC. Forecast maps are for 6 AM to 9 PM Mountain, every 3 hours.
 - **Forecast maps** use the newest run that both models have finished, so their totals start
@@ -98,6 +111,7 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - `web.py`, `files.py`: web requests that are tried again, and saving files
 - `categories.py`: precipitation types and METAR decoding
 - `verify.py`: match stations to the grid and score types
+- `scores.py`: score every forecast, and add up the scores over many days
 - `station.py`: forecasts and reports at one airport
 - `plot.py`, `view.py`, `viewer.html`: maps, and the page to browse them
 - `refresh.py`, `clock.py`: which maps to keep up to date, and Mountain time

@@ -45,6 +45,7 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.asos, "download", lambda *args: None)
     monkeypatch.setattr(module.satellite, "download", lambda *args: None)
     monkeypatch.setattr(module.station, "save_series", lambda *args: None)
+    monkeypatch.setattr(module.scores, "update", lambda *args: True)
     plotted = []
 
     class Pool:

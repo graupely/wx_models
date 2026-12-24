@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from wx_models import asos, clock, models, mrms, satellite, station, wpc
+from wx_models import asos, clock, models, mrms, satellite, scores, station, wpc
 from wx_models.files import save
 from wx_models.view import PLOT_NAME
 
@@ -116,6 +116,8 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     with ProcessPoolExecutor(PLOT_WORKERS) as pool:
         futures = [pool.submit(_plot, item, data, output) for item in todo]
         done += [_try(future.result) for future in futures]
+    times = sorted({valid for _, _, valid, _, _ in past})
+    done.append(scores.update(times, PAST_LENGTHS, data, output / scores.FILE))
     done.append(refresh_chart(data, output, airport, now))
 
     _remove_old(output, [*past, *ahead])
