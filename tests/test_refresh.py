@@ -21,10 +21,23 @@ def test_past_pairs_cover_one_day():
     assert min(times[1]) == NOW.replace(day=22, hour=18)
 
 
-def test_short_gfs_totals_come_without_types():
-    maps = module.maps_for([(NOW.replace(hour=18), 1)], observed=True)
-    found = {(product, source) for product, source, *_ in maps}
-    assert found == {("accum", "mrms"), ("accum", "hrrr"), ("accum", "gfs"), ("ptype", "hrrr")}
+def test_a_longer_forecast_stands_in_where_no_run_fits():
+    maps = module.maps_for([(NOW.replace(hour=15), fxx) for fxx in (1, 3, 48)], observed=True)
+    found = [(product, source, fxx) for product, source, _, fxx, region in maps if region == "us"]
+    # Totals are named by their hours. The GFS type at 1 and 3 hours is the same map.
+    assert sorted(found) == [
+        ("accum", "gfs", 1), ("accum", "gfs", 3), ("accum", "gfs", 48),
+        ("accum", "hrrr", 1), ("accum", "hrrr", 3),
+        ("accum", "mrms", 1), ("accum", "mrms", 3), ("accum", "mrms", 48),
+        ("ptype", "gfs", 3), ("ptype", "gfs", 51), ("ptype", "hrrr", 1), ("ptype", "hrrr", 3),
+    ]  # fmt: skip
+
+
+def test_only_times_that_every_run_length_fits_are_scored(tmp_path, no_downloads, monkeypatch):
+    scored = []
+    monkeypatch.setattr(module.scores, "update", lambda times, *args: scored.extend(times) or True)
+    module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
+    assert [valid.hour for valid in scored] == [18, 0, 6, 12, 18]
 
 
 def test_ahead_pairs_use_one_run():

@@ -174,7 +174,8 @@ def test_read_weather_hides_850_mb_underground(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("model", "hour", "hours", "expected"),
     [("hrrr", 18, 1, 1), ("gfs", 18, 1, 6), ("gfs", 18, 3, 6), ("gfs", 21, 1, 3),
-     ("gfs", 18, 12, 12), ("gfs", 18, 7, None), ("hrrr", 18, 60, None)],
+     ("gfs", 18, 12, 12), ("gfs", 21, 6, 9), ("gfs", 21, 240, 243), ("hrrr", 21, 18, 18),
+     ("hrrr", 21, 24, 27), ("hrrr", 21, 48, None), ("hrrr", 18, 60, None)],
 )  # fmt: skip
 def test_lead(model, hour, hours, expected):
     assert models.lead(model, RUN.replace(hour=hour), hours) == expected

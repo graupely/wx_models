@@ -17,6 +17,7 @@ from wx_models.view import PLOT_NAME
 
 AHEAD_HOURS = 120  # GFS is hourly until then
 HRRR_HOURS = 48
+PAST_STEP = 3  # hours between valid times
 PAST_LENGTHS = (1, 3, 6, 12, 18, 24, 36, 48, 72, 96, 120, 168, 240)
 PLOT_WORKERS = 4
 DOWNLOAD_NAME = re.compile(r"(hrrr|gfs|mrms)_[a-z]+_\d{8}_|(asos|wpc)_\d{8}_|goes_[a-z]+_\d{8}_")
@@ -26,8 +27,9 @@ Map = tuple[str, str, datetime, int, str]
 
 def past_pairs(until: datetime) -> list[tuple[datetime, int]]:
     """List valid times and forecast lengths for the day before *until*."""
-    last = until.replace(hour=until.hour // 6 * 6, minute=0, second=0, microsecond=0)
-    times = [last - timedelta(hours=hours) for hours in range(24, -1, -6)]
+    hour = until.hour // PAST_STEP * PAST_STEP
+    last = until.replace(hour=hour, minute=0, second=0, microsecond=0)
+    times = [last - timedelta(hours=hours) for hours in range(24, -1, -PAST_STEP)]
     return [(valid, fxx) for valid in times for fxx in PAST_LENGTHS]
 
 
@@ -38,18 +40,24 @@ def ahead_pairs(run: datetime, now: datetime) -> list[tuple[datetime, int]]:
 
 
 def maps_for(pairs: Iterable[tuple[datetime, int]], observed: bool) -> list[Map]:
+    """List the maps for some valid times and forecast lengths.
+
+    Where no run has exactly that length, the next longer forecast is used. A total is still
+    named by the hours it covers, and a type by the length of its forecast.
+    """
     from wx_models.plot import REGIONS
 
     found = []
     for valid, fxx in pairs:
-        ptype = [name for name, model in models.MODELS.items() if model.has(valid, fxx)]
-        accum = [name for name in models.MODELS if models.lead(name, valid, fxx)]
+        leads = {name: models.lead(name, valid, fxx) for name in models.MODELS}
         for region in REGIONS:
-            found += [("ptype", source, valid, fxx, region) for source in ptype]
-            found += [("accum", source, valid, fxx, region) for source in accum]
+            for source, length in leads.items():
+                if length:
+                    found.append(("ptype", source, valid, length, region))
+                    found.append(("accum", source, valid, fxx, region))
             if observed:
                 found.append(("accum", "mrms", valid, fxx, region))
-    return found
+    return list(dict.fromkeys(found))  # several lengths can share a map of types
 
 
 def _try(job: Callable[[], object]) -> bool:
@@ -116,7 +124,8 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     with ProcessPoolExecutor(PLOT_WORKERS) as pool:
         futures = [pool.submit(_plot, item, data, output) for item in todo]
         done += [_try(future.result) for future in futures]
-    times = sorted({valid for _, _, valid, _, _ in past})
+    # Every 6 hours, so that both models have a run for every length and no hour counts twice.
+    times = sorted({valid for _, _, valid, _, _ in past if valid.hour % 6 == 0})
     done.append(scores.update(times, PAST_LENGTHS, data, output / scores.FILE))
     done.append(refresh_chart(data, output, airport, now))
 

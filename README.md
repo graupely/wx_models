@@ -15,8 +15,8 @@ wx-models plot --valid 2026-12-22T12 2026-12-22T18 --fxx 6 12 24 48       # save
 wx-models view                                                            # opens a browser
 ```
 
-To keep a page up to date, run this a few times a day. It maps the last day beside what
-was observed and the next 5 days from the latest runs, for the U.S. and Colorado, and
+To keep a page up to date, run this a few times a day. It maps the last day, every 3 hours,
+beside what was observed and the next 5 days from the latest runs, for the U.S. and Colorado, and
 charts one airport. Maps that are already finished are kept, and old ones are removed.
 
 ```bash
@@ -46,9 +46,10 @@ cover both models.
 HRRR forecasts end at 48 hours, and at 18 hours for runs between those times. GFS
 forecasts go out to 384 hours, every 3 hours after 120.
 
-GFS has no 1 or 3 hour forecast for those times. Its total is then the last 1 or 3 hours
-of its 6-hour forecast, over the same hours as MRMS. For maps of its first hours, give
-the start times of the runs instead:
+Where no run has exactly the length asked for, a total comes from the end of the next longer
+forecast, over the same hours as MRMS. GFS at 18 UTC, for example, gives its 1-hour total as
+the last hour of its 6-hour forecast. The map's title says so. For maps of a run's first
+hours, give the start times of the runs instead:
 
 ```bash
 wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
@@ -78,7 +79,8 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   MRMS are averaged to the same 0.25 degree boxes on land in the lower 48 states. The total is the
   forecast sum over the MRMS sum. The placement score is the fractions skill score over
   5 x 5 boxes, about 40 miles each way: 1 is perfect and 0 is no overlap. It is left out when fewer
-  than 20 boxes in MRMS got the amount. MRMS often misses snow in the mountains.
+  than 20 boxes in MRMS got the amount. Only valid times of 00, 06, 12 and 18 UTC are scored,
+  so that every length has a run and no hour counts twice. MRMS often misses snow in the mountains.
 - **Scores of types** count each station once, by the type first in the order above. So they can
   differ slightly from the POD and FAR on the maps, where a mix counts towards each of its types.
 - **HRRR and GFS** are only compared over times for which both have a score.

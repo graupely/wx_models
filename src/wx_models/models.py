@@ -18,6 +18,7 @@ from wx_models.files import existing, save
 
 MM_PER_INCH = 25.4
 HOUR = timedelta(hours=1)
+LONG_RUN_INTERVAL = 6  # hours between the runs that go furthest ahead
 # Global grids are cut to this area: south, north, west, east.
 AREA = (18, 56, -136, -58)
 
@@ -87,11 +88,11 @@ MODELS = {
 def lead(model: str, valid: datetime, hours: int) -> int | None:
     """Return the length of the forecast that covers the *hours* before a time, if any.
 
-    GFS starts every 6 hours, so no run may be as short as 1 or 3 hours. The end of the
-    shortest one is used then.
+    GFS and the long HRRR runs start every 6 hours, so there may be no run of exactly that
+    length. Then the end of the next longer one is used.
     """
-    longer = range(hours + 1, MODELS[model].run_interval + 1)
-    return next((fxx for fxx in (hours, *longer) if MODELS[model].has(valid, fxx)), None)
+    close = range(hours, hours + LONG_RUN_INTERVAL)
+    return next((fxx for fxx in close if MODELS[model].has(valid, fxx)), None)
 
 
 def _there(url: str) -> bool:

@@ -117,8 +117,9 @@ img { display: block; width: 100%; height: auto; background: #fff }
     is left out where the ground is above 850 mb, which is most of Colorado.</p>
     <p id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
     Of highs or lows close together, only the strongest is shown. Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</p>
-    <p id="key-short">GFS only starts every 6 hours, so its 1 and 3 hour maps come from its 6-hour forecast: the last 1 or
-    3 hours of the total, or the type at the end. HRRR starts every hour, so it has real 1 and 3 hour forecasts.</p>
+    <p id="key-length">GFS starts every 6 hours, and so do the HRRR runs that go past 18 hours. When no run has exactly the
+    forecast length you pick, the map uses the next longer one: its last hours for a total, or the type at its end. The
+    map's title says so.</p>
     <p>Times are Mountain time. Model runs are named by their start in UTC.</p>
   </details>
   <main id="maps"></main>
@@ -208,15 +209,22 @@ for (const group of ["view", "place", "product"]) {
   if (known.includes(before?.[group])) state[group] = before[group];
 }
 
+const scored = ["hrrr", "gfs"];
 // The maps that the buttons at the top leave to choose from.
 const choices = () => plots.filter(p =>
   p.view === state.view && p.region === state.place && p.product === state.product);
 const find = (source, valid, fxx) => {
   const found = choices().filter(p => p.source === source && p.valid === valid);
-  // GFS starts every 6 hours. Its shortest forecast stands in for the type at 1 and 3 hours.
-  const length = !found.some(p => p.fxx === +fxx) && fxx < 6 ? 6 : +fxx;
-  return found.find(p => state.view === "ahead" || p.fxx === length);
+  if (state.view === "ahead") return found[0];
+  // Where no run has this length, the next longer one stands in for the type.
+  const reach = state.product === "ptype" ? 6 : 1;
+  return found.filter(p => p.fxx >= fxx && p.fxx < +fxx + reach).sort((a, b) => a.fxx - b.fxx)[0];
 };
+// Totals have the lengths to choose from. Types can also have ones that stand in for them.
+function mapLengths(all) {
+  const totals = plots.filter(p => p.view === state.view && p.region === state.place && p.product === "accum");
+  return (totals.length ? totals : all).map(p => p.fxx);
+}
 
 // On the web, many maps come in one file. Otherwise each map is a file.
 const loading = new Map(), images = new Map();
@@ -245,12 +253,12 @@ function setImage(image, file) {
 let wanted;
 function listTimes() {
   const all = choices(), atScores = state.view === "scores";
-  const lengths = [...new Set(atScores ? scoredLengths("types") : all.map(p => p.fxx))].sort((a, b) => a - b);
+  const lengths = [...new Set(atScores ? scoredLengths("types") : mapLengths(all))].sort((a, b) => a - b);
   const length = lengths.includes(+el("fxx").value) ? +el("fxx").value : lengths.includes(6) ? 6 : lengths[0];
   el("fxx").replaceChildren(...lengths.map(v => new Option(`${v}-hour forecast`, v)));
   el("fxx").value = length;
   if (atScores) return;
-  const valids = [...new Set(all.filter(p => state.view === "ahead" || p.fxx === length).map(p => p.valid))].sort();
+  const valids = [...new Set(all.filter(p => Object.keys(names.source).some(key => find(key, p.valid, length))).map(p => p.valid))].sort();
   el("valid").replaceChildren(...valids.map(v => new Option(dayHour(time(v)), v)));
   if (!valids.length) return;
   el("valid").value = valids.reduce((a, b) =>
@@ -395,7 +403,7 @@ function show() {
     el(`key-${key}`).hidden = button.hidden || !drawn.has(key);
   }
   el("overlays").hidden = [...el("overlays").children].every(button => button.hidden);
-  el("key-short").hidden = state.view !== "past" || fxx >= 6;
+  el("key-length").hidden = state.view !== "past";
   el("key-stations").hidden = state.product !== "ptype" || state.view !== "past";
   const shown = inUse.filter(key => !hidden.has(key));
   const scrolled = new Map(shown.map(key => [key, el(`map-${key}`)?.scrollLeft ?? 0]));
@@ -417,7 +425,6 @@ function show() {
   }
 }
 
-const scored = ["hrrr", "gfs"];
 const scoredLengths = kind => [...new Set(scored.flatMap(key =>
   Object.keys(scores[kind][state.place]?.[key] ?? {}).map(Number)))].sort((a, b) => a - b);
 const LEAST = 20; // boxes with an amount in MRMS, for a placement score that means something
