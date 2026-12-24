@@ -67,6 +67,25 @@ def test_missing_stations_and_fronts_are_not_failures(tmp_path, requests_mock, c
     assert "will not show fronts" in errors
 
 
+def test_stations_are_tried_for_every_time(tmp_path, monkeypatch, capsys):
+    tried = []
+
+    def download(valid, data):
+        tried.append(valid)
+        if valid == RUN:
+            raise ValueError("no reports")
+        return data
+
+    monkeypatch.setattr(asos, "download", download)
+    monkeypatch.setattr(wpc, "download", lambda valid, data: data)
+    monkeypatch.setattr(cli.models, "download_ptype", lambda *args: tmp_path)
+    monkeypatch.setattr(cli.models, "download_weather", lambda *args: tmp_path)
+    options = ("--valid", "2026-02-28T12", "2026-02-28T18", "--fxx", "6", "--product", "ptype")
+    assert cli.main(["download", "--data", str(tmp_path), *options]) == 0
+    assert tried == [RUN, VALID]
+    assert "Maps for 2026-02-28 12 UTC will not show stations" in capsys.readouterr().err
+
+
 def test_plot_says_what_was_not_downloaded(tmp_path, capsys):
     options = ("--fxx", "6", "--product", "accum", "--model", "gfs")
     assert run("plot", tmp_path, "--output", str(tmp_path / "output"), *options) == 1

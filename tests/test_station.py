@@ -38,6 +38,13 @@ def test_no_precipitation_group_means_a_dry_hour(requests_mock):
     assert row["wind"] is None
 
 
+def test_a_broken_gauge_is_not_a_dry_hour(requests_mock):
+    raw = "KLMO 231255Z -SN RMK AO2 T1 PNO $"
+    requests_mock.get(station.METAR_URL, json=[report(55, raw, temp=1)])
+    (row,) = station.observations("KLMO")
+    assert row["precip"] is None
+
+
 def test_forecast_reads_the_nearest_point(tmp_path, write_grib):
     run = NOW - timedelta(hours=1)
     lats, lons = np.arange(41.0, 38, -1), np.arange(253.0, 257)

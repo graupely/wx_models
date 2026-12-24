@@ -104,8 +104,7 @@ def download(args: argparse.Namespace) -> bool:
     if "ptype" in args.product:
         for valid in past:
             if not attempt(partial(asos.download, valid, args.data)):
-                print("Maps without ASOS reports will not show stations", file=sys.stderr)
-                break
+                print(f"Maps for {valid:%Y-%m-%d %H} UTC will not show stations", file=sys.stderr)
     if "accum" in args.product:
         for valid in past:
             if not attempt(partial(satellite.download, valid, args.data)):

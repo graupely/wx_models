@@ -89,8 +89,8 @@ def _read_chunk(session: requests.Session, url: str, first: int) -> tuple[list[b
 
 def rows_between(
     session: requests.Session, url: str, start: datetime, end: datetime
-) -> list[bytes] | None:
-    """Return a yearly file's rows in a time range, or None if it stops before *end*.
+) -> tuple[list[bytes], bool]:
+    """Return a yearly file's rows in a time range, and whether it goes on after *end*.
 
     A file can be 50 MB, and its rows are in time order, so this searches for the
     right place instead of downloading all of it.
@@ -110,11 +110,11 @@ def rows_between(
         rows, following, size = _read_chunk(session, url, low)
         for row in rows:
             if _time(row) > end:
-                return found
+                return found, True
             if _time(row) >= start:
                 found.append(row)
         if low + CHUNK >= size:
-            return None
+            return found, False
         low = following
 
 
@@ -173,15 +173,19 @@ def _station_reports(
     session: requests.Session, station: dict[str, str], valid: datetime
 ) -> list[tuple] | None:
     """Return a station's METARs near one time, or None if its file stops too early."""
-    url = _file_url(station["GHCN_ID"], valid.year)
-    try:
-        rows = rows_between(session, url, valid - WINDOW, valid + WINDOW)
-    except requests.HTTPError as error:
-        if error.response.status_code == 404:  # no reports that year
-            return []
-        raise
-    if rows is None:
-        return None
+    start, end = valid - WINDOW, valid + WINDOW
+    rows = []
+    for year in range(start.year, end.year + 1):  # two files around midnight on 1 January
+        url = _file_url(station["GHCN_ID"], year)
+        try:
+            found, goes_on = rows_between(session, url, start, end)
+        except requests.HTTPError as error:
+            if error.response.status_code == 404:  # no reports that year
+                continue
+            raise
+        if year == end.year and not goes_on:
+            return None
+        rows += found
     return [
         report
         for row in rows

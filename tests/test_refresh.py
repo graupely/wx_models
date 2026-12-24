@@ -78,10 +78,11 @@ def no_downloads(monkeypatch):
             path = map_path(output, *item)
             path.parent.mkdir(exist_ok=True)
             path.touch()
-            path.with_name(f"{path.stem}_fronts.png").touch()
-            path.with_name(f"{path.stem}_pressure.png").touch()
-            path.with_name(f"{path.stem}_clouds.png").touch()
-            path.with_name(f"{path.stem}_dry.png").touch()
+            names = ["pressure", "freezing"] if item[0] == "ptype" else ["clouds"]
+            if item[2] <= NOW:
+                names += ["fronts", "dry"]
+            for name in names:
+                path.with_name(f"{path.stem}_{name}.png").touch()
             return type("Done", (), {"result": staticmethod(lambda: None)})
 
     monkeypatch.setattr(module, "ProcessPoolExecutor", Pool)
@@ -98,12 +99,32 @@ def test_refresh_keeps_finished_maps_and_removes_old_ones(tmp_path, no_downloads
 
     no_downloads.clear()
     assert module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW + timedelta(hours=6))
-    again = [item for item in no_downloads if item in first]
-    # Forecasts still ahead are made again. Past maps are not.
-    assert again and all(valid > NOW for _, _, valid, _, _ in again)
+    # Maps of the same run that are still ahead are kept, as are past ones.
+    assert no_downloads and not set(no_downloads) & set(first)
     for path in (old, colorado, old.with_name(f"{old.stem}_fronts.png")):
         assert not path.exists()
     assert json.loads((tmp_path / "output" / "forecast.json").read_text())["run"] == "20261223_12"
+
+
+def test_forecast_maps_are_only_made_again_for_a_new_run(tmp_path, no_downloads, monkeypatch):
+    output = tmp_path / "output"
+    module.refresh(tmp_path, output, "KLMO", NOW)
+    ahead = [item for item in no_downloads if item[2] > NOW]
+    no_downloads.clear()
+    module.refresh(tmp_path, output, "KLMO", NOW)
+    assert ahead and not no_downloads
+
+    lost = next(item for item in ahead if item[0] == "ptype")
+    path = map_path(output, *lost)
+    path.with_name(f"{path.stem}_freezing.png").unlink()
+    module.refresh(tmp_path, output, "KLMO", NOW)
+    assert no_downloads == [lost]
+
+    no_downloads.clear()
+    newer = RUN + timedelta(hours=6)
+    monkeypatch.setattr(module.models, "latest_run", lambda model, hours, now, every=6: newer)
+    module.refresh(tmp_path, output, "KLMO", NOW)
+    assert {item[2] for item in no_downloads} >= {item[2] for item in ahead}
 
 
 def test_one_failure_does_not_stop_the_rest(tmp_path, no_downloads, monkeypatch, capsys):

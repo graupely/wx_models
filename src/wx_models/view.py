@@ -47,7 +47,8 @@ def _plots(output: Path) -> list[dict]:
 
 
 def _write_page(output: Path, page: Path, plots: list[dict], bundles: dict[str, str]) -> Path:
-    series = next(iter(sorted(output.glob("series_*.json"))), None)
+    # The newest, in case another airport was charted before.
+    series = max(output.glob("series_*.json"), key=lambda path: path.stat().st_mtime, default=None)
     text = (files("wx_models") / "viewer.html").read_text(encoding="utf-8")
     for name, value in {
         "__PLOTS__": plots,

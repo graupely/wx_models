@@ -23,6 +23,7 @@ MPH_PER_MS = 2.23694
 HRRR_CENTER, HRRR_TURN = -97.5, math.sin(math.radians(38.5))
 
 _HOURLY_PRECIP = re.compile(r" P(\d{4})\b")
+_GAUGE_OUT = re.compile(r" PNO\b")
 
 
 def _get(url: str, **params) -> list[dict]:
@@ -52,8 +53,10 @@ def observations(station: str) -> list[dict]:
     for entry in _get(METAR_URL, ids=station, hours=PAST_HOURS):
         when = datetime.fromtimestamp(entry["obsTime"], timezone.utc)
         precip = None
-        if when.minute >= 50 and " AO2" in entry["rawOb"]:
-            amount = _HOURLY_PRECIP.search(entry["rawOb"].partition(" RMK")[2])
+        remarks = entry["rawOb"].partition(" RMK")[2]
+        # PNO means that the gauge is not working.
+        if when.minute >= 50 and " AO2" in remarks and not _GAUGE_OUT.search(remarks):
+            amount = _HOURLY_PRECIP.search(remarks)
             precip = int(amount[1]) / 100 if amount else 0
         wind, gust = entry.get("wspd"), entry.get("wgst")
         direction = entry.get("wdir")
