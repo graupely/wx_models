@@ -9,7 +9,8 @@
 :root { color-scheme: light dark; --bg: light-dark(#fff, #0e0e0e); --ink: light-dark(#111, #f2f2f2);
         --quiet: light-dark(#666, #9c9c9c); --grid: light-dark(#e2e2e2, #333);
         --line: light-dark(#bbb, #555); --on: light-dark(#111, #f2f2f2); --on-ink: light-dark(#fff, #111);
-        --observed: var(--ink); --hrrr: light-dark(#257de0, #338ced); --gfs: light-dark(#f47230, #e76624) }
+        --observed: var(--ink); --hrrr: light-dark(#257de0, #338ced); --gfs: light-dark(#f47230, #e76624);
+        --rain: light-dark(#008a17, #0aac23); --snow: var(--hrrr); --graupel: #e24d8b }
 :root[data-theme=light] { color-scheme: light }
 :root[data-theme=dark] { color-scheme: dark }
 * { box-sizing: border-box; min-width: 0 }
@@ -39,6 +40,16 @@ button:disabled { opacity: .35; cursor: default }
 img { display: block; width: 100%; height: auto; background: #fff }
 .map img + img { position: absolute; inset: 0; background: none }
 #maps p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
+.map svg { position: absolute; inset: 0; width: 100%; height: 100% }
+#profile { grid-column: 1 / -1; max-width: 1100px; scroll-margin-top: var(--top, 60px) }
+#profile h2, #profile h3 { font-size: 16px; margin: 12px 0 0 }
+#maps #profile p { margin: 6px 0; padding: 0; border: 0; font-size: 14px }
+#profile select { width: 100%; max-width: 440px }
+#profile .pair { display: grid; gap: 0 32px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) }
+#profile .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+#profile .charts svg { display: block; width: 100%; touch-action: pan-y; overflow: visible }
+#profile .charts text { font-size: 12px; fill: var(--quiet) }
+#maps #profile .level { min-height: 40px; font-variant-numeric: tabular-nums }
 #card { align-self: start; padding: 0 0 12px }
 #card h2 { font-size: 16px; margin: 0 }
 #card table { margin: 6px 0; max-width: none }
@@ -83,9 +94,11 @@ img { display: block; width: 100%; height: auto; background: #fff }
   #switches { padding: 8px 12px 0; gap: 6px }
   #switches fieldset { width: 100% }
   #switches button { flex: 1; padding: 0 6px }
+  #overlays button { font-size: 14px; padding: 0 2px }
   #maps { padding: 8px 0 }
   #maps p { padding: 16px 12px }
   #card { padding: 4px 12px 24px }
+  #profile { padding: 0 12px }
   #each-reading span { order: -1; width: 100% }
   #airport, #scores { padding: 12px 12px 32px }
 }
@@ -129,6 +142,10 @@ img { display: block; width: 100%; height: auto; background: #fff }
     is left out where the ground is above 850 mb, which is most of Colorado.</p>
     <p id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
     Of highs or lows close together, only the strongest is shown. Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</p>
+    <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6-hour forecast. They are where a
+    station reported a type and HRRR or GFS had another one or none, where both were right between -3 and 3°C, and the
+    airport. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
+    profile. There are none for dry stations where a model had precipitation.</p>
     <p id="key-length">GFS starts every 6 hours, and so do the HRRR runs that go past 18 hours. When no run has exactly the
     forecast length you pick, the map uses the next longer one: its last hours for a total, or the type at its end. The
     map's title says so.</p>
@@ -188,6 +205,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
 {
 const plots = __PLOTS__;
 const bundles = __BUNDLES__;
+const profileFiles = __PROFILES__;
 const forecast = __FORECAST__;
 const airport = __SERIES__;
 const scores = __SCORES__;
@@ -197,7 +215,7 @@ const names = {
   place: { us: "U.S.", colorado: "Colorado" },
   product: { accum: "Total", ptype: "Type" },
   source: { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" },
-  overlays: { clouds: "Clouds", dry: "Dry", pressure: "Pressure", freezing: "Freezing", fronts: "Fronts" },
+  overlays: { clouds: "Clouds", dry: "Dry", pressure: "Pressure", freezing: "Freezing", fronts: "Fronts", profiles: "Profiles" },
 };
 const el = id => document.getElementById(id);
 const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
@@ -228,7 +246,7 @@ for (const p of plots) {
 }
 const views = Object.keys(names.view).filter(key =>
   key === "airport" ? airport : key === "scores" ? scores : plots.some(p => p.view === key));
-const drawn = new Set(["clouds", "fronts"]), hidden = new Set(), large = new Set();
+const drawn = new Set(["clouds", "fronts", "profiles"]), hidden = new Set(), large = new Set();
 const state = { view: views[0], place: "us", product: "accum" };
 // A new version reloads the page, so remember what was being looked at.
 const memory = {
@@ -355,7 +373,7 @@ document.addEventListener("keydown", event => {
 });
 
 // Tapping a map enlarges it around the tapped point. It stays enlarged while stepping.
-function drawMap(key, { file, overlays }) {
+function drawMap(key, { file, overlays }, stations) {
   const box = document.createElement("div"), button = document.createElement("button");
   const image = document.createElement("img");
   image.width = 1170; image.height = 780;
@@ -372,6 +390,7 @@ function drawMap(key, { file, overlays }) {
     setImage(overlay, overlays[name]);
     button.append(overlay);
   }
+  if (stations.length) button.append(drawRings(key, stations));
   box.append(button);
   const size = () => {
     box.classList.toggle("large", large.has(key));
@@ -383,6 +402,8 @@ function drawMap(key, { file, overlays }) {
     // A key press has no position, so use the middle of the map.
     const x = event.detail ? (event.clientX - before.left) / before.width : 0.5;
     const y = event.detail ? (event.clientY - before.top) / before.height : 0.5;
+    const near = event.detail && nearestStation(stations, x * before.width, y * before.height, before);
+    if (near) { pickStation(near.id, true); return; }
     const top = before.top + y * before.height;
     toggle(large, key);
     size();
@@ -433,7 +454,7 @@ function show() {
   }
   for (const key of Object.keys(names.overlays)) {
     const button = el(`overlays-${key}`);
-    button.hidden = !all.some(p => p.overlays[key]);
+    button.hidden = key === "profiles" ? !hasProfiles(valid, fxx) : !all.some(p => p.overlays[key]);
     button.setAttribute("aria-pressed", drawn.has(key));
     el(`key-${key}`).hidden = button.hidden || !drawn.has(key);
   }
@@ -443,11 +464,13 @@ function show() {
   el("key-stations").hidden = state.product !== "ptype" || state.view !== "past";
   const shown = inUse.filter(key => !hidden.has(key));
   const scrolled = new Map(shown.map(key => [key, el(`map-${key}`)?.scrollLeft ?? 0]));
+  const stations = drawn.has("profiles") && hasProfiles(valid, fxx) ? getProfiles(valid) : null;
   el("maps").replaceChildren(...shown.map(key => {
     const found = find(key, valid, fxx);
-    return found ? drawMap(key, found)
+    return found ? drawMap(key, found, stations?.list ?? [])
       : make("p", `There is no ${names.source[key]} map for this time. Its forecasts stop before then, or the run was not ready yet.`);
-  }), ...(state.view === "past" ? drawCard(valid, +fxx) : []));
+  }), ...(stations ? [drawProfile(stations)] : []), ...(state.view === "past" ? drawCard(valid, +fxx) : []));
+  if (stations) fillProfile(stations);
   for (const [key, left] of scrolled) if (el(`map-${key}`)) el(`map-${key}`).scrollLeft = left;
   // Fetch the maps for the times on either side, so stepping feels immediate.
   for (const by of [-1, 1]) {
@@ -459,6 +482,173 @@ function show() {
       for (const name of drawn) if (next.overlays[name]) setImage(new Image(), next.overlays[name]);
     }
   }
+}
+
+// Profiles are for 6-hour forecasts, every 6 hours. Each time has a file, loaded when it is needed.
+const hasProfiles = (valid, fxx) => state.view === "past" && state.product === "ptype" && +fxx === 6 && valid in profileFiles;
+const profiles = new Map();
+let station;
+function getProfiles(valid) {
+  if (!profiles.has(valid)) {
+    profiles.set(valid, { note: "Loading the profiles." });
+    fetch(profileFiles[valid]).then(r => {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).then(found => { profiles.set(valid, found); }, () => {
+      profiles.set(valid, { note: "The profiles did not load. Check your connection, then pick another time and come back." });
+    }).then(() => {
+      if (el("valid").value === valid && hasProfiles(valid, el("fxx").value)) show();
+      // The next look at this time tries again.
+      if (profiles.get(valid).note) profiles.delete(valid);
+    });
+  }
+  const found = profiles.get(valid);
+  return { ...found, list: (found.stations ?? []).filter(s => s.at[state.place]) };
+}
+const typeNames = ["no precipitation", "rain", "snow", "freezing rain", "ice pellets"];
+const celsius = value => value == null ? "" : `${value.toFixed(1)}°C`;
+
+// Each ring has the map's own size, 1170 by 780.
+function drawRings(key, stations) {
+  const svg = svgNode("svg", { viewBox: "0 0 1170 780", "aria-hidden": "true" });
+  const ring = (s, attributes) => svgNode("circle", { cx: s.at[state.place][0] * 1170, cy: s.at[state.place][1] * 780, fill: "none", ...attributes });
+  const wrong = s => s.type != null && s[key].type !== s.type;
+  for (const s of [...stations].sort((a, b) => wrong(a) - wrong(b)))
+    svg.append(ring(s, { r: 8, stroke: wrong(s) ? "#111" : "#8a8a8a", "stroke-width": 1.6 }));
+  for (const s of stations) if (s.id === station) svg.append(ring(s, { class: "picked", r: 14, stroke: "#e4002b", "stroke-width": 4 }));
+  return svg;
+}
+function nearestStation(stations, x, y, { width, height }) {
+  const far = s => Math.hypot(s.at[state.place][0] * width - x, s.at[state.place][1] * height - y);
+  const near = stations.reduce((a, b) => !a || far(b) < far(a) ? b : a, null);
+  return near && far(near) <= 16 ? near : null;
+}
+function pickStation(id, scroll) {
+  station = id;
+  show();
+  document.documentElement.style.setProperty("--top", `${document.querySelector("header").offsetHeight}px`);
+  if (scroll) el("profile").scrollIntoView({ block: "start" });
+}
+
+function drawProfile({ note, list, airport: home }) {
+  const box = make("section");
+  box.id = "profile";
+  box.append(make("h2", "Profiles at stations"));
+  if (note) { box.append(make("p", note)); return box; }
+  const select = make("select");
+  select.setAttribute("aria-label", "Station");
+  select.append(new Option("Tap a ring, or pick a station", ""));
+  const label = s => [s.id, s.type == null ? "no report" : typeNames[s.type], celsius(s.temp)].filter(Boolean).join(", ");
+  const other = s => s.miss && scored.some(key => s[key].type && s[key].type !== s.type);
+  for (const [title, fits] of [["Airport", s => s.id === home], ["A model had another type", s => s.id !== home && other(s)],
+    ["A model had no precipitation", s => s.id !== home && s.miss && !other(s)], ["Both right, near freezing", s => s.id !== home && !s.miss]]) {
+    const group = make("optgroup");
+    group.label = title;
+    group.append(...list.filter(fits).sort((a, b) => a.id < b.id ? -1 : 1).map(s => new Option(label(s), s.id)));
+    if (group.children.length) select.append(group);
+  }
+  select.value = list.some(s => s.id === station) ? station : "";
+  select.addEventListener("change", () => pickStation(select.value));
+  box.append(select);
+  return box;
+}
+
+// Left: temperature. Right: water and ice in the air. Both models share the scales.
+const water = { rain: "Rain", snow: "Snow", graupel: "Graupel", cloud: "Cloud water" };
+const dashes = { graupel: "7 3", cloud: "2 3", wet: "5 3" };
+const TOP = 5000;
+function fillProfile({ list = [] }) {
+  const s = list.find(s => s.id === station);
+  if (!s) return;
+  const values = field => scored.flatMap(key => s[key][field].filter((v, i) => v != null && s[key].height[i] <= TOP + 300));
+  const temps = [...values("temp"), ...values("wet"), s.temp ?? 0, 0];
+  const cold = Math.floor(Math.min(...temps) / 10) * 10, warm = Math.max(5, Math.ceil(Math.max(...temps) / 5) * 5);
+  const most = Math.max(0.05, ...Object.keys(water).flatMap(values));
+  const gap = [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5].find(size => most / size <= 3) ?? 10, full = Math.ceil(most / gap) * gap;
+  const reported = s.type == null ? "It has no report that can be scored." : `It reported ${typeNames[s.type]}${s.temp == null ? "" : ` at ${celsius(s.temp)}`}.`;
+  const pair = make("div");
+  pair.className = "pair";
+  el("profile").append(make("p", reported), pair);
+  const readers = [];
+  // Both are put on the page before drawing, as that sets how wide they are.
+  const parts = scored.map(() => make("div"));
+  pair.append(...parts);
+  scored.forEach((key, i) => {
+    const model = s[key], part = parts[i], charts = make("div"), level = make("p");
+    const verdict = s.type == null ? "" : model.type === s.type ? " (right)" : " (wrong)";
+    charts.className = "charts";
+    level.className = "level";
+    part.append(make("h3", `${names.source[key]}: ${typeNames[model.type]}${verdict}`),
+      make("p", `Its ground is at ${model.ground.toLocaleString("en-US")} m.`), charts, level);
+    charts.append(
+      sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet"], cold, warm, warm - cold > 40 ? 20 : 10, "°C", s.temp),
+      sketch(charts, model, `${names.source[key]} rain, snow, graupel and cloud water`, Object.keys(water), 0, full, gap, "g/kg"));
+    readers.push(height => {
+      const i = model.height.reduce((a, h, j) => Math.abs(h - height) < Math.abs(model.height[a] - height) ? j : a, 0);
+      const held = Object.keys(water).filter(name => model[name][i] > 0).map(name => `${water[name].toLowerCase()} ${model[name][i]}`);
+      level.textContent = `${model.height[i].toLocaleString("en-US")} m up: ${celsius(model.temp[i])}, wet-bulb ${celsius(model.wet[i])}. `
+        + (i ? held.length ? `${held.join(", ")} g/kg.` : "Nothing in the air." : "");
+    });
+  });
+  const read = height => {
+    for (const reader of readers) reader(height);
+    for (const line of document.querySelectorAll("#profile .cursor")) for (const end of ["y1", "y2"]) line.setAttribute(end, levelY(height));
+  };
+  for (const svg of pair.querySelectorAll("svg")) for (const name of ["pointermove", "pointerdown"])
+    svg.addEventListener(name, event => read(Math.min(TOP, Math.max(0, levelAt(event.clientY - svg.getBoundingClientRect().top)))));
+  read(0);
+  const legend = make("div");
+  legend.className = "legend";
+  for (const [name, text, color] of [["temp", "Temperature", "ink"], ["wet", "Wet-bulb", "ink"],
+    ...Object.entries(water).map(([name, text]) => [name, text, name === "cloud" ? "quiet" : name])]) {
+    const item = make("i"), line = svgNode("svg", { width: 26, height: 10, "aria-hidden": "true" });
+    line.append(svgNode("line", { x1: 0, x2: 24, y1: 5, y2: 5, stroke: `var(--${color})`, "stroke-width": 2, "stroke-dasharray": dashes[name] ?? "none" }));
+    item.append(line, text);
+    item.style.fontStyle = "normal";
+    legend.append(item);
+  }
+  pair.before(legend);
+  const table = make("table"), numbers = make("details"), holder = make("div");
+  table.append(cells(make("tr"), ["Model", "Height, m", "Temp, °C", "Wet-bulb, °C", ...Object.values(water).map(name => `${name}, g/kg`)], "th"));
+  for (const key of scored) s[key].height.forEach((height, i) => table.append(cells(make("tr"),
+    [names.source[key], height, s[key].temp[i], s[key].wet[i], ...Object.keys(water).map(name => s[key][name][i] ?? "–")])));
+  numbers.className = "numbers";
+  holder.append(table);
+  numbers.append(make("summary", "Show the numbers"), holder);
+  el("profile").append(make("p", `Heights are above the model's ground.${s.temp == null ? "" : " The dot is the station's temperature."} These are the models' own 6-hour forecasts, not measurements of the air. Levels are about 200 to 300 m apart, so a shallow cold layer can be missing.`), numbers);
+}
+const levelY = height => 8 + (1 - height / TOP) * 230, levelAt = y => (1 - (y - 8) / 230) * TOP;
+function sketch(box, model, title, fields, low, high, gap, unit, dot) {
+  const width = box.clientWidth / 2 - 4, left = 24;
+  const x = v => left + (v - low) / (high - low) * (width - left - 10);
+  const svg = svgNode("svg", { height: 274, role: "img", "aria-label": `${title} by height. The numbers are in the table below.` });
+  for (let km = 0; km <= TOP / 1000; km++) svg.append(
+    svgNode("line", { x1: left, x2: width, y1: levelY(km * 1000), y2: levelY(km * 1000), stroke: "var(--grid)" }),
+    svgNode("text", { x: left - 6, y: levelY(km * 1000) + 4, "text-anchor": "end" }, km));
+  for (let n = Math.ceil(low / gap); n * gap <= high + gap / 100; n++) svg.append(
+    svgNode("line", { x1: x(n * gap), x2: x(n * gap), y1: 8, y2: 238, stroke: n === 0 ? "var(--ink)" : "var(--grid)" }),
+    svgNode("text", { x: x(n * gap), y: 254, "text-anchor": "middle" }, unit === "g/kg" ? +(n * gap).toFixed(2) : n * gap));
+  svg.append(svgNode("text", { x: (left + width) / 2, y: 270, "text-anchor": "middle" }, `${unit}, by height in km`));
+  const colors = { temp: "ink", wet: "ink", cloud: "quiet" };
+  for (const name of [...fields].reverse()) {
+    let path = "", last;
+    model.height.forEach((height, i) => {
+      const v = model[name][i], held = [i - 1, i, i + 1].some(j => model[name][j]);
+      // Nothing is drawn where there is none.
+      if (name in water && !held) { last = null; return; }
+      if (v == null || (last && last[0] >= TOP)) return;
+      // End the line at the top of the chart.
+      const part = height > TOP && last ? (TOP - last[0]) / (height - last[0]) : 1;
+      const at = [last ? last[0] + part * (height - last[0]) : height, last ? last[1] + part * (v - last[1]) : v];
+      path += `${last ? "L" : "M"}${x(at[1])},${levelY(at[0])}`;
+      last = at;
+    });
+    svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${colors[name] ?? name})`, "stroke-width": 2,
+      "stroke-linejoin": "round", "stroke-dasharray": dashes[name] ?? "none" }));
+  }
+  if (dot != null) svg.append(svgNode("circle", { cx: x(dot), cy: levelY(0), r: 5, fill: "#e4002b", stroke: "var(--bg)", "stroke-width": 1.5 }));
+  svg.append(svgNode("line", { class: "cursor", x1: left, x2: width, y1: 0, y2: 0, stroke: "var(--quiet)" }));
+  return svg;
 }
 
 // The scores of the maps on show. Bold is the closer model.
@@ -866,7 +1056,11 @@ function drawAirport() {
 addEventListener("resize", () => {
   if (state.view === "airport") drawAirport();
   if (state.view === "scores") drawScores();
+  // Phones also call it a resize when their address bar hides.
+  if (el("profile")?.querySelector(".pair") && innerWidth !== shownWidth) show();
+  shownWidth = innerWidth;
 });
+let shownWidth = innerWidth;
 
 if (state.view !== "airport") {
   if (state.view !== "scores") wanted = openingTime();

@@ -92,3 +92,17 @@ def test_page_adds_up_scores(tmp_path):
     (tmp_path / "scores.jsonl").write_text(json.dumps(record))
     text = build_page(tmp_path).read_text()
     assert '"counts":[[3,1],[0,2]]' in text
+
+
+def test_site_has_the_profiles_of_the_times_on_show(tmp_path):
+    from PIL import Image
+
+    output, site = tmp_path / "output", tmp_path / "site"
+    output.mkdir()
+    site.mkdir()
+    Image.new("RGB", (4, 4)).save(output / "ptype_hrrr_20261224_12z_f006.png")
+    (output / "profiles_20261224_12.json").write_text("{}")
+    (site / "profiles_20261223_12.json").write_text("{}")
+    page = build_site(output, site).read_text()
+    assert 'profileFiles = {"20261224_12":"profiles_20261224_12.json"}' in page
+    assert [path.name for path in site.glob("profiles_*")] == ["profiles_20261224_12.json"]

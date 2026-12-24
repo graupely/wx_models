@@ -46,13 +46,20 @@ def _plots(output: Path) -> list[dict]:
     ]
 
 
-def _write_page(output: Path, page: Path, plots: list[dict], bundles: dict[str, str]) -> Path:
+def _write_page(
+    output: Path,
+    page: Path,
+    plots: list[dict],
+    bundles: dict[str, str],
+    profiles: dict[str, str] | None = None,
+) -> Path:
     # The newest, in case another airport was charted before.
     series = max(output.glob("series_*.json"), key=lambda path: path.stat().st_mtime, default=None)
     text = (files("wx_models") / "viewer.html").read_text(encoding="utf-8")
     for name, value in {
         "__PLOTS__": plots,
         "__BUNDLES__": bundles,
+        "__PROFILES__": profiles or {},
         "__FORECAST__": _read_json(output / "forecast.json"),
         "__SERIES__": series and _read_json(series),
         "__SCORES__": scores.summarize(output / scores.FILE),
@@ -149,4 +156,12 @@ def build_site(output: Path, site: Path) -> Path:
     with ProcessPoolExecutor(WORKERS) as pool:
         list(pool.map(_write_bundle, old, old.values()))
     bundles = {image: name for name, images in contents.items() for image in images}
-    return _write_page(output, site / "index.html", plots, bundles)
+
+    profiles = {path.name: path for path in sorted(output.glob("profiles_*.json"))}
+    for path in site.glob("profiles_*.json"):
+        if path.name not in profiles:
+            path.unlink()
+    for name, path in profiles.items():
+        save(site / name, path.read_bytes())
+    by_time = {name.removeprefix("profiles_").removesuffix(".json"): name for name in profiles}
+    return _write_page(output, site / "index.html", plots, bundles, by_time)

@@ -348,6 +348,35 @@ def _model_clouds(
     return lambda lats, lons: (OVERCAST * look_up(cover, lats, lons, np.nan), text)
 
 
+def _add_legend(fig: Figure, ax, region: str, labels: dict[str, str], title: str) -> None:
+    # Colorado fills its map, so its legend goes underneath.
+    place = {"loc": "lower left"} if region == "us" else {"loc": "outside lower center", "ncol": 4}
+    (ax if region == "us" else fig).legend(
+        handles=[Patch(color=PTYPE_STYLE[c][0], label=text) for c, text in labels.items()],
+        **place,
+        fontsize=9,
+        title=title,
+    ).set_zorder(10)
+
+
+def places_on_map(region: str, lats, lons) -> list[list[float] | None]:
+    """Return where places are in the image of a type map, or None if they are not on it.
+
+    Positions are shares of the image's width and height, from its top left.
+    """
+    fig, ax = _map("Precipitation type\nand its forecast", REGIONS[region])
+    _add_legend(fig, ax, region, {category: category for category in CATEGORIES}, "Model")
+    fig.draw_without_rendering()
+    points = ax.projection.transform_points(PLATE, np.asarray(lons), np.asarray(lats))[:, :2]
+    pixels = ax.transData.transform(points)
+    inside = ax.get_window_extent()
+    width, height = fig.canvas.get_width_height()
+    return [
+        [round(x / width, 4), round(1 - y / height, 4)] if inside.contains(x, y) else None
+        for x, y in pixels.tolist()
+    ]
+
+
 def plot_ptype(
     model: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
 ) -> Path:
@@ -387,14 +416,7 @@ def plot_ptype(
         for row in scores.itertuples():
             pod, far = (f"{v:.2f}" if np.isfinite(v) else "N/A" for v in (row.pod, row.far))
             labels[row.category] += f": POD {pod}, FAR {far}, n={row.tp + row.fn}"
-    # Colorado fills its map, so its legend goes underneath.
-    place = {"loc": "lower left"} if region == "us" else {"loc": "outside lower center", "ncol": 4}
-    (ax if region == "us" else fig).legend(
-        handles=[Patch(color=PTYPE_STYLE[c][0], label=text) for c, text in labels.items()],
-        **place,
-        fontsize=9,
-        title=title,
-    ).set_zorder(10)
+    _add_legend(fig, ax, region, labels, title)
     path = _save(fig, output, "ptype", model, valid, fxx, region)
     if scores is not None:
         scores.to_csv(path.with_suffix(".csv"), index=False)

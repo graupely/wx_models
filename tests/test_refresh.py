@@ -61,6 +61,8 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.satellite, "download", lambda *args: None)
     monkeypatch.setattr(module.station, "save_series", lambda *args: None)
     monkeypatch.setattr(module.scores, "update", lambda *args, **options: True)
+    monkeypatch.setattr(module.profiles, "make", lambda valid, data, output, *args: module.save(
+        module.profiles.path_for(output, valid), b"{}"))  # fmt: skip
     plotted = []
 
     class Pool:
@@ -104,6 +106,18 @@ def test_refresh_keeps_finished_maps_and_removes_old_ones(tmp_path, no_downloads
     for path in (old, colorado, old.with_name(f"{old.stem}_fronts.png")):
         assert not path.exists()
     assert json.loads((tmp_path / "output" / "forecast.json").read_text())["run"] == "20261223_12"
+
+
+def test_profiles_are_made_once_for_the_main_hours(tmp_path, no_downloads, monkeypatch):
+    output = tmp_path / "output"
+    module.refresh(tmp_path, output, "KLMO", NOW)
+    names = [path.stem for path in sorted(output.glob("profiles_*"))]
+    assert names == [f"profiles_202612{end}" for end in ("22_18", "23_00", "23_06", "23_12", "23_18")]
+    made = []
+    monkeypatch.setattr(module.profiles, "make", lambda valid, *args: made.append(valid))
+    module.refresh(tmp_path, output, "KLMO", NOW + timedelta(hours=6))
+    assert made == [NOW.replace(day=24, hour=0)]
+    assert not (output / "profiles_20261222_18.json").exists()
 
 
 def test_forecast_maps_are_only_made_again_for_a_new_run(tmp_path, no_downloads, monkeypatch):

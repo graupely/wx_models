@@ -147,14 +147,17 @@ def _download(url: str, fields: Sequence[str], path: Path) -> Path:
         return path
     index = web.get(url + ".idx", timeout=30)
     index.raise_for_status()
-    messages = []
-    for value in [byte_range(index.text, field) for field in fields]:
+
+    def fetch(value: str) -> bytes:
         response = web.get(url, headers={"Range": value}, timeout=60)
         response.raise_for_status()
         if response.status_code != 206:
             raise RuntimeError(f"Server ignored the byte range for {url}")
-        messages.append(response.content)
-    return save(path, b"".join(messages))
+        return response.content
+
+    with ThreadPoolExecutor(min(len(fields), 8)) as pool:
+        messages = pool.map(fetch, [byte_range(index.text, field) for field in fields])
+        return save(path, b"".join(messages))
 
 
 def rate_blocks(fxx: int) -> list[tuple[int, int]]:
@@ -220,6 +223,39 @@ def download_point(model: str, valid: datetime, fxx: int, data: Path) -> list[Pa
         _download(url.format(run=run, fxx=fxx), fields, _path(data, model, valid, fxx, product))
         for product, url, fields in _point_files(model, fxx)
     ]
+
+
+def _profile_files(model: str) -> list[tuple[str, str, list[int]]]:
+    """List the product, address and pressure levels of the files that profiles need."""
+    url = MODELS[model].url
+    if model == "hrrr":
+        return [("profile", url.replace("wrfsfc", "wrfprs"), [*range(1000, 399, -25)])]
+    # The second GFS file has the levels that the first one leaves out.
+    first = [1000, 975, 950, 925, *range(900, 399, -50)]
+    second = [*range(875, 424, -50)]
+    return [("profile", url, first), ("profileb", url.replace("pgrb2.", "pgrb2b."), second)]
+
+
+def download_profile(model: str, valid: datetime, fxx: int, data: Path) -> list[Path]:
+    """Download temperature, humidity and what is in the air, from the ground to 400 mb."""
+    names = ("TMP", "RH", "CLMR", "RWMR", "SNMR", "GRLE")
+    ground = ("PRES:surface", "HGT:surface", "TMP:2 m above ground", "RH:2 m above ground")
+    run, paths = valid - timedelta(hours=fxx), []
+    for product, url, levels in _profile_files(model):
+        fields = [f"{name}:{level} mb" for level in levels for name in names]
+        fields += ground if product == "profile" else ()
+        paths.append(
+            _download(
+                url.format(run=run, fxx=fxx),
+                [f"{field}:{fxx} hour fcst" for field in fields],
+                _path(data, model, valid, fxx, product),
+            )
+        )
+    return paths
+
+
+def ptype_path(model: str, valid: datetime, fxx: int, data: Path) -> Path:
+    return _path(data, model, valid, fxx, "ptype")
 
 
 def download_terrain(model: str, run: datetime, data: Path) -> list[Path]:

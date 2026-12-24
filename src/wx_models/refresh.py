@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from wx_models import asos, clock, models, mrms, satellite, scores, station, wpc
+from wx_models import asos, clock, models, mrms, profiles, satellite, scores, station, wpc
 from wx_models.files import save
 from wx_models.view import PLOT_NAME
 
@@ -134,11 +134,26 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     shown = output / scores.MAPS_FILE
     done.append(scores.update(times, PAST_LENGTHS, data, shown, for_maps=True))
     done.append(refresh_chart(data, output, airport, now))
+    times = {valid for _, _, valid, _, _ in past if valid.hour % 6 == 0}
+    done += [_try(partial(_make_profiles, valid, data, output, airport)) for valid in times]
 
     _remove_old(output, [*past, *ahead])
+    for path in set(output.glob("profiles_*.json")) - {profiles.path_for(output, v) for v in times}:
+        path.unlink()
     content = {"made": int(now.timestamp()), "run": f"{run:%Y%m%d_%H}"}
     save(output / "forecast.json", json.dumps(content).encode())
     return all(done)
+
+
+def _make_profiles(valid: datetime, data: Path, output: Path, airport: str) -> None:
+    if profiles.path_for(output, valid).exists():
+        return
+    asos.download(valid, data)
+    for model in models.MODELS:
+        models.download_ptype(model, valid, profiles.FXX, data)
+    chart = output / f"series_{airport}.json"
+    place = json.loads(chart.read_text()).get("place") if chart.exists() else None
+    profiles.make(valid, data, output, airport, place)
 
 
 def refresh_chart(data: Path, output: Path, airport: str, now: datetime | None = None) -> bool:

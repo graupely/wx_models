@@ -1,0 +1,127 @@
+import json
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from wx_models import models, profiles
+from wx_models.plot import places_on_map
+
+VALID = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("metar", "expected"),
+    [
+        ("KLMO 241155Z AUTO 00000KT M16/M19 A3001 RMK AO2 T11611194", -16.1),
+        ("KLMO 241155Z AUTO 00000KT 02/M01 A3001 RMK AO2 T00171006", 1.7),
+        ("KLMO 241155Z AUTO 00000KT M02/M03 A3001 RMK AO2", -2),
+        ("KLMO 241155Z AUTO 00000KT 03/ A3001", 3),
+        ("KLMO 241155Z AUTO 00000KT 1/2SM A3001 RMK AO2", None),
+    ],
+)
+def test_temperature_in_metar(metar, expected):
+    assert profiles.temperature_in_metar(metar) == expected
+
+
+def test_wet_bulb():
+    celsius, humidity = np.array([20.0, 5.0, 0.0, -10.0]), np.array([50.0, 40.0, 100.0, 80.0])
+    found = profiles.wet_bulb(celsius, humidity, np.full(4, 1013.25))
+    # Stull's formula (2011) is a separate fit for this pressure, with errors of up to 0.65.
+    fit = (
+        celsius * np.arctan(0.151977 * np.sqrt(humidity + 8.313659))
+        + np.arctan(celsius + humidity)
+        - np.arctan(humidity - 1.676331)
+        + 0.00391838 * humidity**1.5 * np.arctan(0.023101 * humidity)
+        - 4.686035
+    )
+    assert found == pytest.approx(fit, abs=0.65)
+    assert found[2] == pytest.approx(0, abs=0.01)  # saturated
+    # Thinner air cools more.
+    assert profiles.wet_bulb(20.0, 50.0, 700.0) < found[0] - 0.5
+
+
+def test_heights_follow_the_standard_atmosphere():
+    pressure = np.array([1013.25, 850, 700, 500])
+    celsius = np.array([15, 5.5, -4.6, -21.2])
+    found = profiles.heights(celsius, np.zeros(4), pressure)
+    assert found == pytest.approx([0, 1457, 3012, 5574], abs=15)
+
+
+@pytest.mark.parametrize("model", ["hrrr", "gfs"])
+def test_download_profile_asks_for_every_level(model, tmp_path, requests_mock):
+    levels = {}
+    for _, url, wanted in models._profile_files(model):
+        url = url.format(run=VALID.replace(hour=6), fxx=6)
+        fields = [f"{n}:{p} mb" for p in wanted for n in ("TMP", "RH", "CLMR", "RWMR", "SNMR", "GRLE")]
+        fields += ["PRES:surface", "HGT:surface", "TMP:2 m above ground", "RH:2 m above ground"]
+        index = [f"{i}:{i * 10}:d=x:{field}:6 hour fcst:" for i, field in enumerate(fields)]
+        requests_mock.get(url + ".idx", text="\n".join(index))
+        requests_mock.get(
+            url, status_code=206, content=lambda request, _: request.headers["Range"].encode()
+        )
+        levels[url] = wanted
+    paths = models.download_profile(model, VALID, 6, tmp_path)
+    assert sorted(level for some in levels.values() for level in some) == list(range(400, 1001, 25))
+    # Parts arrive at the same time, but are saved in order.
+    starts = [int(part.split(b"-")[0]) for part in paths[0].read_bytes().split(b"bytes=")[1:]]
+    assert starts == sorted(starts) and len(starts) == len(levels[next(iter(levels))]) * 6 + 4
+
+
+def test_places_on_map():
+    lats, lons = [40.16, 40.16, 25.8], [-105.16, -90.0, -80.3]
+    assert [place is None for place in places_on_map("colorado", lats, lons)] == [False, True, True]
+    denver, east, miami = places_on_map("us", lats, lons)
+    assert denver[0] < east[0] < miami[0] and denver[1] < miami[1]
+
+
+@pytest.fixture
+def made(tmp_path, monkeypatch):
+    """Profiles for four stations over ground at 900 mb and 1000 m, with rain everywhere."""
+    lats, lons = np.array([41.0, 40.0]), np.array([-105.0, -104.0, -103.0, -102.0])
+    monkeypatch.setattr(
+        profiles, "_grid", lambda path: tuple(a.ravel() for a in np.meshgrid(lats, lons, indexing="ij"))
+    )
+
+    def fields(paths, points):
+        one = np.ones(len(points))
+        found = {(models.PTYPE_FIELDS[c][1], 0): 0 * one for c in models.PTYPE_FIELDS}
+        found[models.PTYPE_FIELDS["Rain"][1], 0] = one
+        found |= {("sp", 0): 90000 * one, ("2t", 2): 275 * one, ("2r", 2): 90 * one}
+        found["orog", 0] = np.where(points == 0, 2000.0, 1000.0)
+        for level in (1000, 925, 850, 700):
+            found |= {("t", level): (180 + level / 9) * one, ("r", level): 90 * one}
+            found |= {(name, level): 1e-4 * one for name in profiles.WATER.values()}
+        return found
+
+    monkeypatch.setattr(profiles, "_fields", fields)
+    monkeypatch.setattr(models, "download_profile", lambda *args: ["file"])
+    rows = [
+        ("KMIS", 41.0, -104.0, "15/10", {"Snow"}),
+        ("KNEA", 41.0, -103.0, "01/00", {"Rain"}),
+        ("KWRM", 41.0, -102.0, "15/10", {"Rain"}),
+        ("KDRY", 40.0, -102.0, "00/M01", set()),
+    ]
+    reports = pd.DataFrame(rows, columns=["station", "lat", "lon", "metar", "types"])
+    reports["metar"] = [f"{row[0]} 241155Z {row[3]} A3001" for row in rows]
+    monkeypatch.setattr(profiles.asos, "read", lambda *args: reports)
+    path = profiles.make(VALID, tmp_path, tmp_path, "KLMO", (40.9, -105.0, 1000))
+    return {row["id"]: row for row in json.loads(path.read_text())["stations"]}
+
+
+def test_stations_are_misses_near_freezing_and_the_airport(made):
+    assert set(made) == {"KMIS", "KNEA", "KLMO"}
+    assert made["KMIS"]["miss"] and made["KMIS"]["type"] == 2 and made["KMIS"]["hrrr"]["type"] == 1
+    assert not made["KNEA"]["miss"]
+    # Without a report, its temperature and type are left open.
+    assert made["KLMO"]["type"] is None and made["KLMO"]["temp"] is None
+
+
+def test_profile_starts_at_the_ground(made):
+    profile = made["KLMO"]["gfs"]
+    assert profile["ground"] == 1000  # not the closest point, which is 1000 m too high
+    assert len(profile["height"]) == 3 and profile["height"][0] == 2  # 1000 and 925 mb are below it
+    assert profile["height"] == sorted(profile["height"])
+    assert profile["rain"] == [None, 0.1, 0.1]
+    assert all(wet <= temp for wet, temp in zip(profile["wet"], profile["temp"], strict=True))

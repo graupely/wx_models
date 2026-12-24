@@ -204,6 +204,7 @@ def save_series(
     content = {
         "station": station,
         "name": found[0]["site"],
+        "place": [lat, lon, height],
         "now": int(now.timestamp()),
         "runs": {model: [int(run.timestamp()) for run in starts] for model, starts in runs.items()},
         "series": series,
