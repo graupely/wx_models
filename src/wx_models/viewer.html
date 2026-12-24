@@ -200,8 +200,10 @@ function setImage(image, file) {
 }
 
 // Lengths such as 1 and 3 hours verify at different times from the others, so
-// each length lists its own valid times.
-function listTimes(wanted) {
+// each length lists its own valid times. The closest to the wanted time is shown, and
+// the wanted time is kept, so that going back to the other lengths returns to it.
+let wanted;
+function listTimes() {
   const all = choices();
   const lengths = [...new Set(all.map(p => p.fxx))].sort((a, b) => a - b);
   const length = lengths.includes(+el("fxx").value) ? +el("fxx").value : lengths.includes(6) ? 6 : lengths[0];
@@ -228,18 +230,18 @@ function addButtons(group, keys, onClick) {
     el(group).append(button);
   }
 }
-const chosen = () => el("valid").value ? time(el("valid").value) : openingTime();
 addButtons("view", views, key => {
   if (key === state.view) return;
   state.view = key;
-  if (key !== "airport") listTimes(openingTime());
+  if (key === "airport") return;
+  wanted = openingTime();
+  listTimes();
 });
 for (const group of ["place", "product"]) {
   const field = group === "place" ? "region" : group;
   addButtons(group, Object.keys(names[group]).filter(key => plots.some(p => p[field] === key)), key => {
-    const wanted = chosen();
     state[group] = key;
-    listTimes(wanted);
+    listTimes();
   });
 }
 const toggle = (set, key) => { set.has(key) ? set.delete(key) : set.add(key); };
@@ -253,7 +255,8 @@ function step(id, by) {
     el(id).dispatchEvent(new Event("change"));
   }
 }
-el("fxx").addEventListener("change", () => listTimes(chosen()));
+el("fxx").addEventListener("change", listTimes);
+el("valid").addEventListener("change", () => { wanted = time(el("valid").value); });
 for (const id of ["valid", "fxx"]) {
   el(id).addEventListener("change", show);
   el(`${id}-back`).addEventListener("click", () => step(id, -1));
@@ -328,7 +331,7 @@ function show() {
   el("view").hidden = views.length < 2;
   el("airport").hidden = !atAirport;
   el("fxx-row").hidden = state.view !== "past";
-  memory.set("shown", { ...state, valid: el("valid").value, fxx: el("fxx").value, at: Date.now() });
+  memory.set("shown", { ...state, wanted, fxx: el("fxx").value, at: Date.now() });
   if (atAirport) { drawAirport(); return; }
 
   el("status").textContent = describe();
@@ -482,11 +485,13 @@ function drawAirport() {
 addEventListener("resize", () => { if (state.view === "airport") drawAirport(); });
 
 if (state.view !== "airport") {
-  listTimes(openingTime());
+  wanted = openingTime();
+  listTimes();
   // Go back to the same map if the page was reloaded a moment ago.
   if (before && Date.now() - before.at < 15 * 60e3 && before.view === state.view) {
     if ([...el("fxx").options].some(option => option.value === before.fxx)) el("fxx").value = before.fxx;
-    listTimes(before.valid ? time(before.valid) : openingTime());
+    wanted = before.wanted ?? wanted;
+    listTimes();
   }
 }
 show();
