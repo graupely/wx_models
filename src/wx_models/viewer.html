@@ -50,6 +50,8 @@ img { display: block; width: 100%; height: auto; background: #fff }
 #profile .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
 #profile .charts svg { display: block; width: 100%; touch-action: pan-y; overflow: visible }
 #profile .charts text { font-size: 12px; fill: var(--quiet) }
+#profile .zoom { gap: 6px; margin-top: 10px; font-size: 14px }
+#profile .zoom span { margin-right: 4px }
 #maps #profile .level { min-height: 40px; font-variant-numeric: tabular-nums }
 #card { align-self: start; padding: 0 0 12px }
 #card h2 { font-size: 16px; margin: 0 }
@@ -576,17 +578,32 @@ function drawProfile({ note, list, airport: home }) {
 // Left: temperature. Right: water and ice in the air. Both models share the scales.
 const water = { rain: "Rain", snow: "Snow", graupel: "Graupel", cloud: "Cloud water" };
 const dashes = { graupel: "7 3", cloud: "2 3", wet: "5 3" };
-const TOP = 5000;
+// The tops to choose from, in meters, and how far apart to label heights. Lower ones zoom in.
+const tops = { 5000: 1000, 2000: 500, 1000: 200 }, full = 5000;
+let top = full;
+function zoomProfile(found, meters) {
+  top = meters;
+  const box = el("profile");
+  // Holding its height keeps the page from jumping while it is drawn again.
+  box.style.minHeight = `${box.offsetHeight}px`;
+  while (box.lastChild.tagName !== "SELECT") box.lastChild.remove();
+  fillProfile(found);
+  box.style.minHeight = "";
+  el(`top-${meters}`).focus({ preventScroll: true });
+}
 function fillProfile({ list = [] }) {
   const s = list.find(s => s.id === station);
   if (!s) return;
-  const values = field => scored.flatMap(key => s[key][field].filter((v, i) => v != null && s[key].height[i] <= TOP + 300));
+  const values = field => scored.flatMap(key => s[key][field].filter((v, i) => v != null && (!i || s[key].height[i - 1] < top)));
   // Very dry air would squeeze the rest, so its dewpoint can run off the chart.
-  const least = Math.min(...values("temp")) - 10, dry = values("dew").some(v => v < least);
-  const temps = [...values("temp"), ...values("dew").map(v => Math.max(v, least)), s.temp ?? 0, 0];
-  const cold = Math.floor(Math.min(...temps) / 10) * 10, warm = Math.max(5, Math.ceil(Math.max(...temps) / 5) * 5);
+  const zoomed = top < full, least = Math.min(...values("temp")) - (zoomed ? 5 : 10), dry = values("dew").some(v => v < least);
+  const temps = [...values("temp"), ...values("dew").map(v => Math.max(v, least)), s.temp ?? []].flat();
+  // Freezing is always on the whole chart, and on a zoomed one when it is close.
+  if (!zoomed || Math.min(...temps.map(Math.abs)) < 5) temps.push(0);
+  const range = Math.max(...temps) - Math.min(...temps), step = range > 40 ? 20 : range > 15 ? 10 : range > 8 ? 5 : 2;
+  const edge = Math.min(step, 5), cold = Math.floor(Math.min(...temps) / edge) * edge, warm = Math.ceil((Math.max(...temps) + 0.1) / edge) * edge;
   const most = Math.max(0.05, ...Object.keys(water).flatMap(values));
-  const gap = [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5].find(size => most / size <= 3) ?? 10, full = Math.ceil(most / gap) * gap;
+  const gap = [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5].find(size => most / size <= 3) ?? 10, wettest = Math.ceil(most / gap) * gap;
   const reported = s.type == null ? "It has no report that can be scored." : `It reported ${typeNames[s.type]}${s.temp == null ? "" : ` at ${celsius(s.temp)}`}.`;
   const pair = make("div");
   pair.className = "pair";
@@ -603,8 +620,8 @@ function fillProfile({ list = [] }) {
     part.append(make("h3", `${names.source[key]}: ${typeNames[model.type]}${verdict}`),
       make("p", `Its ground is at ${model.ground.toLocaleString("en-US")} m.`), charts, level);
     charts.append(
-      sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet", "dew"], cold, warm, warm - cold > 40 ? 20 : 10, "°C", s.temp),
-      sketch(charts, model, `${names.source[key]} rain, snow, graupel and cloud water`, Object.keys(water), 0, full, gap, "g/kg"));
+      sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet", "dew"], cold, warm, step, "°C", s.temp),
+      sketch(charts, model, `${names.source[key]} rain, snow, graupel and cloud water`, Object.keys(water), 0, wettest, gap, "g/kg"));
     readers.push(height => {
       const i = model.height.reduce((a, h, j) => Math.abs(h - height) < Math.abs(model.height[a] - height) ? j : a, 0);
       const held = Object.keys(water).filter(name => model[name][i] > 0).map(name => `${water[name].toLowerCase()} ${model[name][i]}`);
@@ -617,7 +634,7 @@ function fillProfile({ list = [] }) {
     for (const line of document.querySelectorAll("#profile .cursor")) for (const end of ["y1", "y2"]) line.setAttribute(end, levelY(height));
   };
   for (const svg of pair.querySelectorAll("svg")) for (const name of ["pointermove", "pointerdown"])
-    svg.addEventListener(name, event => read(Math.min(TOP, Math.max(0, levelAt(event.clientY - svg.getBoundingClientRect().top)))));
+    svg.addEventListener(name, event => read(Math.min(top, Math.max(0, levelAt(event.clientY - svg.getBoundingClientRect().top)))));
   read(0);
   const legend = make("div");
   legend.className = "legend";
@@ -629,7 +646,17 @@ function fillProfile({ list = [] }) {
     item.style.fontStyle = "normal";
     legend.append(item);
   }
-  pair.before(legend);
+  const zoom = make("fieldset");
+  zoom.className = "zoom";
+  zoom.setAttribute("aria-label", "Heights shown");
+  zoom.append(make("span", "Zoom"), ...Object.keys(tops).reverse().map(meters => {
+    const button = make("button", `0–${meters / 1000} km`);
+    button.id = `top-${meters}`;
+    button.setAttribute("aria-pressed", +meters === top);
+    button.addEventListener("click", () => zoomProfile({ list }, +meters));
+    return button;
+  }));
+  pair.before(zoom, legend);
   const table = make("table"), numbers = make("details"), holder = make("div");
   table.append(cells(make("tr"), ["Model", "Height, m", "Temp, °C", "Wet-bulb, °C", "Dewpoint, °C", ...Object.values(water).map(name => `${name}, g/kg`)], "th"));
   for (const key of scored) s[key].height.forEach((height, i) => table.append(cells(make("tr"),
@@ -637,38 +664,42 @@ function fillProfile({ list = [] }) {
   numbers.className = "numbers";
   holder.append(table);
   numbers.append(make("summary", "Show the numbers"), holder);
-  el("profile").append(make("p", `Heights are above the model's ground.${s.temp == null ? "" : " The dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} These are the models' own 6-hour forecasts, not measurements of the air. Levels are about 200 to 300 m apart, so a shallow cold layer can be missing.`), numbers);
+  el("profile").append(make("p", `Heights are above the model's ground.${s.temp == null ? "" : " The large red dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} These are the models' own 6-hour forecasts, not measurements of the air. Levels are about 200 to 300 m apart${zoomed ? ", shown by the small dots" : ""}, so a shallow cold layer can be missing.`), numbers);
 }
-const levelY = height => 8 + (1 - height / TOP) * 230, levelAt = y => (1 - (y - 8) / 230) * TOP;
+const tall = () => top < full ? 340 : 230;
+const levelY = height => 8 + (1 - height / top) * tall(), levelAt = y => (1 - (y - 8) / tall()) * top;
 function sketch(box, model, title, fields, low, high, gap, unit, dot) {
   const width = box.clientWidth / 2 - 4, left = 24;
   const x = v => left + (v - low) / (high - low) * (width - left - 10);
-  const svg = svgNode("svg", { height: 274, role: "img", "aria-label": `${title} by height. The numbers are in the table below.` });
-  for (let km = 0; km <= TOP / 1000; km++) svg.append(
-    svgNode("line", { x1: left, x2: width, y1: levelY(km * 1000), y2: levelY(km * 1000), stroke: "var(--grid)" }),
-    svgNode("text", { x: left - 6, y: levelY(km * 1000) + 4, "text-anchor": "end" }, km));
+  const svg = svgNode("svg", { height: tall() + 44, role: "img", "aria-label": `${title} by height. The numbers are in the table below.` });
+  for (let height = 0; height <= top; height += tops[top]) svg.append(
+    svgNode("line", { x1: left, x2: width, y1: levelY(height), y2: levelY(height), stroke: "var(--grid)" }),
+    svgNode("text", { x: left - 6, y: levelY(height) + 4, "text-anchor": "end" }, height / 1000));
   for (let n = Math.ceil(low / gap); n * gap <= high + gap / 100; n++) svg.append(
-    svgNode("line", { x1: x(n * gap), x2: x(n * gap), y1: 8, y2: 238, stroke: n === 0 ? "var(--ink)" : "var(--grid)" }),
-    svgNode("text", { x: x(n * gap), y: 254, "text-anchor": "middle" }, unit === "g/kg" ? +(n * gap).toFixed(2) : n * gap));
-  svg.append(svgNode("text", { x: (left + width) / 2, y: 270, "text-anchor": "middle" }, `${unit}, by height in km`));
+    svgNode("line", { x1: x(n * gap), x2: x(n * gap), y1: 8, y2: tall() + 8, stroke: n === 0 ? "var(--ink)" : "var(--grid)" }),
+    svgNode("text", { x: x(n * gap), y: tall() + 24, "text-anchor": "middle" }, unit === "g/kg" ? +(n * gap).toFixed(2) : n * gap));
+  svg.append(svgNode("text", { x: (left + width) / 2, y: tall() + 40, "text-anchor": "middle" }, `${unit}, by height in km`));
   const colors = { wet: "ink", cloud: "quiet" }, clip = svgNode("clipPath", { id: title.replaceAll(" ", "-") });
-  clip.append(svgNode("rect", { x: left - 1, y: 0, width: width - left + 1, height: 240 }));
+  clip.append(svgNode("rect", { x: left - 1, y: 0, width: width - left + 1, height: tall() + 10 }));
   svg.append(clip);
   for (const name of [...fields].reverse()) {
     let path = "", last;
+    const dots = [];
     model.height.forEach((height, i) => {
       const v = model[name][i], held = [i - 1, i, i + 1].some(j => model[name][j]);
       // Nothing is drawn where there is none.
       if (name in water && !held) { last = null; return; }
-      if (v == null || (last && last[0] >= TOP)) return;
+      if (v == null || (last && last[0] >= top)) return;
       // End the line at the top of the chart.
-      const part = height > TOP && last ? (TOP - last[0]) / (height - last[0]) : 1;
+      const part = height > top && last ? (top - last[0]) / (height - last[0]) : 1;
       const at = [last ? last[0] + part * (height - last[0]) : height, last ? last[1] + part * (v - last[1]) : v];
       path += `${last ? "L" : "M"}${x(at[1])},${levelY(at[0])}`;
       last = at;
+      // Zoomed in, dots show how few levels there are.
+      if (top < full && height <= top && at[1] >= low) dots.push(svgNode("circle", { cx: x(at[1]), cy: levelY(height), r: 2.5, fill: `var(--${colors[name] ?? name})` }));
     });
     svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${colors[name] ?? name})`, "stroke-width": 2,
-      "clip-path": `url(#${clip.id})`, "stroke-linejoin": "round", "stroke-dasharray": dashes[name] ?? "none" }));
+      "clip-path": `url(#${clip.id})`, "stroke-linejoin": "round", "stroke-dasharray": dashes[name] ?? "none" }), ...dots);
   }
   if (dot != null) svg.append(svgNode("circle", { cx: x(dot), cy: levelY(0), r: 5, fill: "#e4002b", stroke: "var(--bg)", "stroke-width": 1.5 }));
   svg.append(svgNode("line", { class: "cursor", x1: left, x2: width, y1: 0, y2: 0, stroke: "var(--quiet)" }));
