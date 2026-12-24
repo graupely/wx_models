@@ -37,11 +37,15 @@ def test_byte_range():
 @pytest.mark.parametrize("model", MODELS)
 def test_download_ptype_uses_instantaneous_flags_once(model, tmp_path, requests_mock):
     serve(requests_mock, model, 6)
+    url = MODELS[model].url.format(run=RUN, fxx=6)
+    requests_mock.get(
+        url, status_code=206, content=lambda request, _: f"{request.headers['Range']} ".encode()
+    )
     for _ in range(2):
         path = download_ptype(model, RUN + timedelta(hours=6), 6, tmp_path)
-    assert path.read_bytes() == b"GRIB" * 4
-    ranges = [r.headers["Range"] for r in requests_mock.request_history[1:]]
-    assert ranges == ["bytes=24-27", "bytes=12-15", "bytes=20-23", "bytes=16-19"]
+    # The parts are fetched at the same time, but saved in order.
+    assert path.read_bytes() == b"bytes=24-27 bytes=12-15 bytes=20-23 bytes=16-19 "
+    assert len(requests_mock.request_history) == 5  # the index, then each part once
 
 
 def test_download_accum_for_whole_days(tmp_path, requests_mock):
