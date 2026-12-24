@@ -101,9 +101,11 @@ img { display: block; width: 100%; height: auto; background: #fff }
     together, only some are drawn. The scores use all of them. POD is the share of reports the model caught, FAR is the share of its forecasts with no matching report,
     and n is the number of reports. They are for the whole country.</p>
     <p id="key-dry">Dry: small grey dots mark stations that reported none of these types.</p>
-    <p id="key-clouds">Clouds: a GOES satellite's infrared view at the end of the period, so rain that fell hours
-    before may be where the clouds have left. The lighter a cloud, the colder and higher its top. High clouds can show
-    several miles from where they are, as the satellite sees the U.S. at an angle.</p>
+    <p id="key-clouds">Clouds are for the end of the period, so rain that fell hours before may be where the clouds
+    have left. On HRRR and GFS maps they are the model's cloud cover: the lighter, the more of the sky is covered. On
+    MRMS maps they are a GOES satellite's infrared view: the lighter, the colder and higher the cloud's top. High clouds
+    can show several miles from where they are, as the satellite sees the U.S. at an angle. So compare where the clouds
+    are, not how light they are.</p>
     <p id="key-pressure">Pressure: the model's sea level pressure, every 4 mb, or every 2 mb for Colorado.</p>
     <p id="key-freezing">Freezing: the model's 0°C lines, solid black at 2 m and dashed pink at 850 mb. The pink line
     is left out where the ground is above 850 mb, which is most of Colorado.</p>

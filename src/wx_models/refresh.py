@@ -72,7 +72,7 @@ def _finished(output: Path, item: Map) -> bool:
     fronts = path.with_name(f"{path.stem}_fronts.png")
     stations = item[0] == "accum" or path.with_name(f"{path.stem}_dry.png").exists()
     lines = item[0] == "accum" or path.with_name(f"{path.stem}_pressure.png").exists()
-    clouds = item[1] != "mrms" or path.with_name(f"{path.stem}_clouds.png").exists()
+    clouds = item[0] == "ptype" or path.with_name(f"{path.stem}_clouds.png").exists()
     return path.exists() and fronts.exists() and stations and lines and clouds
 
 
@@ -104,6 +104,7 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
             jobs[("accum", *key)] = partial(mrms.download_accum, valid, fxx, data)
         elif product == "accum":
             jobs[("accum", *key)] = partial(models.download_accum, *key, data)
+            jobs[("clouds", *key)] = partial(models.download_clouds, *key, data)
         else:
             jobs[("ptype", *key)] = partial(models.download_ptype, *key, data)
             jobs[("weather", *key)] = partial(models.download_weather, *key, data)

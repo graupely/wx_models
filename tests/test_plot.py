@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
+import pyproj
 import pytest
 from cartopy.mpl.geoaxes import GeoAxes
 from matplotlib.image import imread
@@ -166,3 +167,31 @@ def test_clouds_go_around_the_precipitation(tmp_path, write_grib, write_goes):
     assert cloudy[y - 15 : y + 15, x + 3 : x + 15].all()
     assert cloudy[y - 25 : y - 10, x - 15 : x + 10].all()
     assert not cloudy[[y - 60, y + 60], x + 3 : x + 15].any()
+
+
+def test_model_clouds_are_shaded_by_their_cover(tmp_path, write_grib):
+    lats, lons = np.arange(60.0, 14, -0.5), np.arange(215.0, 316, 0.5)
+    shape = (len(lats), len(lons))
+    rate = {"prate": np.zeros(shape)}
+    write_grib(tmp_path / "gfs_rate_20260228_12z_f006.grib2", rate, lats, lons)
+    cover = np.broadcast_to(np.where(lons < 254.4, 100, 0), shape)
+    write_grib(tmp_path / "gfs_clouds_20260228_12z_f006.grib2", {"tcc": cover}, lats, lons)
+    path = plot_accum("gfs", VALID, 6, tmp_path, tmp_path / "output", "colorado")
+    pixels = imread(path.with_name(f"{path.stem}_clouds.png"))
+    overcast = plot.GROUND_SHADE + plot.OVERCAST * (plot.CLOUD_SHADE - plot.GROUND_SHADE)
+    sky = [
+        np.isclose(pixels[..., 3], shade[3], atol=0.03) for shade in (overcast, plot.GROUND_SHADE)]
+    columns = [np.nonzero(where)[1] for where in sky]
+    assert abs(np.percentile(columns[0], 99) - np.percentile(columns[1], 1)) < 12
+    assert len(columns[0]) > 50_000 and len(columns[1]) > 50_000
+
+
+def test_places_are_looked_up_in_the_hrrr_grid():
+    grid = plot.MODELS["hrrr"].grid
+    x, y = np.meshgrid(np.arange(10) * 3000.0, np.arange(6) * 3000.0)
+    lons, lats = pyproj.Proj(grid)(x, y, inverse=True)
+    field = np.arange(60.0).reshape(6, 10)
+    look_up = plot._nearest(lats, lons, grid)
+    near = pyproj.Proj(grid)(x + 1400, y - 1400, inverse=True)
+    assert (look_up(field, near[1], near[0], np.nan) == field).all()
+    assert np.isnan(look_up(field, np.array([lats[0, 0] - 0.1]), lons[0, :1], np.nan)).all()

@@ -110,6 +110,7 @@ def test_chart_failure_keeps_the_old_chart(tmp_path, no_downloads, monkeypatch, 
         ("ptype", "gfs", "_fronts.png"),
         ("ptype", "gfs", "_dry.png"),
         ("accum", "mrms", "_clouds.png"),
+        ("accum", "gfs", "_clouds.png"),
     ],
 )
 def test_a_past_map_that_lacks_something_is_made_again(

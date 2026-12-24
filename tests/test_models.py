@@ -141,6 +141,23 @@ def test_download_weather(model, pressure, tmp_path, requests_mock):
     assert models.has_weather(model, RUN + timedelta(hours=6), 6, tmp_path)
 
 
+def test_clouds_are_for_the_valid_time(tmp_path, requests_mock, write_grib):
+    valid = RUN + timedelta(hours=6)
+    url = MODELS["gfs"].url.format(run=RUN, fxx=6)
+    periods = ("0-6 hour ave", "6 hour", "7 hour")
+    lines = [f"{i}:{i * 4}:d=x:TCDC:entire atmosphere:{p} fcst:" for i, p in enumerate(periods)]
+    requests_mock.get(url + ".idx", text="\n".join(lines))
+    requests_mock.get(url, content=b"GRIB", status_code=206)
+    path = models.download_clouds("gfs", valid, 6, tmp_path)
+    assert requests_mock.last_request.headers["Range"] == "bytes=4-7"
+    assert models.has_clouds("gfs", valid, 6, tmp_path)
+
+    lats, lons = [40.0, 39.0], [255.0, 256.0]
+    write_grib(path, {"tcc": [[0, 25], [50, 100]]}, lats, lons)
+    _, _, cover = models.read_clouds("gfs", valid, 6, tmp_path)
+    assert np.allclose(cover, [[0, 0.25], [0.5, 1]])
+
+
 def test_read_weather_hides_850_mb_underground(monkeypatch, tmp_path):
     ones = np.ones((40, 40))
     surface = 100000 * ones

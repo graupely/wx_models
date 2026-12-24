@@ -44,13 +44,14 @@ def test_download_carries_on_after_a_failure(tmp_path, requests_mock, capsys):
     url = MODELS["gfs"].rate_url.format(run=RUN, fxx=6)
     requests_mock.get(url + ".idx", text="1:0:d=x:PRATE:surface:0-6 hour ave fcst:")
     requests_mock.get(url, content=b"GRIB", status_code=206)
+    requests_mock.get(MODELS["gfs"].url.format(run=RUN, fxx=6) + ".idx", status_code=404)
     requests_mock.get(wpc.LIST_URL, json={"@graph": []})
     requests_mock.get("https://noaa-goes19.s3.amazonaws.com/", status_code=404)
 
     assert run("download", tmp_path, "--fxx", "6", "--product", "accum") == 1
     assert [path.name for path in tmp_path.iterdir()] == ["gfs_rate_20260228_12z_f006.grib2"]
     errors = capsys.readouterr().err
-    assert errors.count("Skipped: 404") == 3
+    assert errors.count("Skipped: 404") == 5
     assert "will not show clouds" in errors
 
 

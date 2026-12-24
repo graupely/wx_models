@@ -41,6 +41,7 @@ class Model:
     hourly_to: int  # after this, output is every 3 hours
     pressure: str  # GRIB index name of sea level pressure
     smooth: float  # grid points to smooth lines over, about 25 km
+    grid: str = "+proj=latlong"  # the projection in which the grid is regular, for pyproj
     rate_url: str | None = None  # finer file to add up accumulation from, if any
 
     def has(self, valid: datetime, fxx: int) -> bool:
@@ -63,6 +64,7 @@ MODELS = {
         hourly_to=48,
         pressure="MSLMA",
         smooth=8,
+        grid="+proj=lcc +lat_0=38.5 +lon_0=-97.5 +lat_1=38.5 +lat_2=38.5 +R=6371229",
     ),
     "gfs": Model(
         name="GFS",
@@ -171,6 +173,13 @@ def download_weather(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     return _download(url, fields, _path(data, model, valid, fxx, "weather"))
 
 
+def download_clouds(model: str, valid: datetime, fxx: int, data: Path) -> Path:
+    """Download the total cloud cover at the valid time."""
+    url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
+    fields = [f"TCDC:entire atmosphere:{fxx} hour fcst"]
+    return _download(url, fields, _path(data, model, valid, fxx, "clouds"))
+
+
 def _total_field(fxx: int) -> str:
     """Return the index name of the precipitation over the whole forecast."""
     period = f"0-{fxx // 24} day" if fxx % 24 == 0 else f"0-{fxx} hour"
@@ -255,6 +264,19 @@ def read_accum(
         (rate,) = fields.values()  # mm per second
         total = total + rate * (end - start) * 3600
     return lats, lons, total / MM_PER_INCH
+
+
+def has_clouds(model: str, valid: datetime, fxx: int, data: Path) -> bool:
+    return _path(data, model, valid, fxx, "clouds").exists()
+
+
+def read_clouds(
+    model: str, valid: datetime, fxx: int, data: Path
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return latitudes, longitudes and the share of the sky that is cloudy, from 0 to 1."""
+    lats, lons, fields = _read(_path(data, model, valid, fxx, "clouds"))
+    (percent,) = fields.values()
+    return lats, lons, percent / 100
 
 
 def has_weather(model: str, valid: datetime, fxx: int, data: Path) -> bool:

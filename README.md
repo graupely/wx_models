@@ -83,6 +83,9 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   total over hours, so they fit short periods best. Lighter clouds have colder tops. NOAA's
   cloud mask leaves out cold ground. High clouds can show several miles from where they are,
   because the satellite looks at the U.S. from the southeast.
+- **Clouds on the HRRR and GFS maps** are the model's own total cloud cover at the valid time:
+  the lighter, the more of the sky is covered. That includes thin and low clouds, so do not
+  compare their shade with the satellite's, only where they are.
 - **Pressure and freezing lines** on the type maps are the model's own, smoothed over about
   25 km. The 850 mb line is left out where the ground is above that level.
 - Types are the model's own flags at the valid time, not an average over the forecast.

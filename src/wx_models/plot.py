@@ -12,6 +12,7 @@ import cartopy.feature as cfeature
 import matplotlib.patheffects as effects
 import numpy as np
 import pandas as pd
+import pyproj
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.figure import Figure
@@ -85,8 +86,10 @@ FREEZING_LINES = {"2 m": ([0], "#111111", "solid", 1.4), "850 mb": ([0], "#d0108
 # darker than the lightest precipitation.
 CLOUD_RANGE = (10, -50)
 CLOUD_STEPS = 14
+# An overcast sky in a model is large and even, so it is darker than the coldest satellite clouds.
+OVERCAST = 0.6
 GROUND_SHADE = np.array([0.16, 0.19, 0.24, 0.70])  # red, green, blue, opacity
-CLOUD_SHADE = np.array([0.68, 0.69, 0.71, 1])
+CLOUD_SHADE = np.array([0.80, 0.81, 0.83, 1])
 HALO = [effects.withStroke(linewidth=2.5, foreground="white")]
 
 
@@ -272,10 +275,36 @@ def _save_fronts(fig: Figure, base: Path, valid: datetime, data: Path) -> None:
         _save_overlay(fig, base, "fronts", lambda ax: _draw_fronts(ax, analysis, when))
 
 
-def _draw_clouds(
-    ax, region: Region, valid: datetime, data: Path, covered: Callable[..., np.ndarray]
-) -> None:
-    """Shade the ground and the clouds, except where *covered* says there is colour."""
+def _nearest(lats: np.ndarray, lons: np.ndarray, grid: str = "+proj=latlong") -> Callable:
+    """Return a function that looks up a field of this grid at any places.
+
+    *grid* is the projection in which the grid's rows and columns are straight. Places
+    outside of the grid get the *missing* value.
+    """
+    project = pyproj.Proj(grid)
+    lines = project(lons[0], lats[0])[0], project(lons[:, 0], lats[:, 0])[1]
+
+    def look_up(field: np.ndarray, lats: np.ndarray, lons: np.ndarray, missing) -> np.ndarray:
+        found, inside = [], np.ones(lats.shape, dtype=bool)
+        for line, places in zip(lines, project(lons, lats)):
+            order = np.argsort(line)
+            line = line[order]
+            index = np.searchsorted((line[1:] + line[:-1]) / 2, places)
+            half = (line[1] - line[0]) / 2
+            inside &= (places >= line[0] - half) & (places <= line[-1] + half)
+            found.append(order[index])
+        columns, rows = found
+        return np.where(inside, field[rows, columns], missing)
+
+    return look_up
+
+
+def _draw_clouds(ax, region: Region, clouds: Callable, covered: Callable) -> None:
+    """Shade the ground and the clouds, except where *covered* says there is colour.
+
+    *clouds* returns how bright to draw them at some places, from 0 to 1 and NaN where that
+    is not known, and the label for the map.
+    """
     west, east, south, north = ax.get_extent()
     box = ax.get_window_extent()
     columns, rows = round(box.width), round(box.height)
@@ -283,20 +312,40 @@ def _draw_clouds(
     y = north - (np.arange(rows) + 0.5) * (north - south) / rows
     places = PLATE.transform_points(ax.projection, *np.meshgrid(x, y))
     lons, lats = places[..., 0], places[..., 1]
-    temperatures, when = satellite.read(valid, data, lats, lons)
-
-    warm, cold = CLOUD_RANGE
+    amounts, text = clouds(lats, lons)
     # A few steps are enough to see, and keep the image small.
-    steps = np.round(np.clip((warm - temperatures) / (warm - cold), 0, 1) * CLOUD_STEPS)
-    amount = np.where(np.isfinite(temperatures), 0.25 + 0.75 * steps / CLOUD_STEPS, 0)
-    image = GROUND_SHADE + amount[..., None] * (CLOUD_SHADE - GROUND_SHADE)
-    image[covered(lats, lons) | np.isnan(temperatures)] = 0
+    amounts = np.round(amounts * CLOUD_STEPS) / CLOUD_STEPS
+    image = GROUND_SHADE + np.nan_to_num(amounts)[..., None] * (CLOUD_SHADE - GROUND_SHADE)
+    image[covered(lats, lons) | np.isnan(amounts)] = 0
     ax.imshow(image, extent=(west, east, south, north), transform=ax.projection,
               interpolation="nearest", zorder=1)  # fmt: skip
     _draw_places(ax, region, states="#222222", counties="#444444")  # darker than the clouds
     ax.set_extent((west, east, south, north), crs=ax.projection)
-    ax.text(0.01, 0.02, f"Clouds: {satellite.name(valid)} infrared, {label(when, minutes=True)}",
-            transform=ax.transAxes, fontsize=9, path_effects=HALO, zorder=10)  # fmt: skip
+    ax.text(0.01, 0.02, f"Clouds: {text}", transform=ax.transAxes, fontsize=9,
+            path_effects=HALO, zorder=10)  # fmt: skip
+
+
+def _satellite_clouds(valid: datetime, data: Path) -> Callable:
+    """Make the clouds as bright as their tops are cold."""
+    warm, cold = CLOUD_RANGE
+
+    def clouds(lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, str]:
+        temperatures, when = satellite.read(valid, data, lats, lons)
+        shade = 0.35 + 0.65 * np.clip((warm - temperatures) / (warm - cold), 0, 1)
+        text = f"{satellite.name(valid)} infrared, {label(when, minutes=True)}"
+        return np.where(np.isposinf(temperatures), 0, shade), text
+
+    return clouds
+
+
+def _model_clouds(
+    model: str, valid: datetime, fxx: int, data: Path, region: Region
+) -> Callable:
+    """Make the clouds as bright as the share of the sky that they cover."""
+    lats, lons, cover = _crop(region, *models.read_clouds(model, valid, fxx, data))
+    look_up = _nearest(lats, lons, MODELS[model].grid)
+    text = f"{MODELS[model].name} cloud cover, {label(valid)}"
+    return lambda lats, lons: (OVERCAST * look_up(cover, lats, lons, np.nan), text)
 
 
 def plot_ptype(
@@ -371,8 +420,8 @@ def plot_accum(
 ) -> Path:
     """Map precipitation over the *fxx* hours before *valid*, from a model or MRMS.
 
-    If a satellite scan was downloaded, its clouds are saved with MRMS maps as a separate
-    see-through image that leaves the precipitation clear.
+    If clouds were downloaded, from a satellite for MRMS and from the model itself for a
+    model, they are saved as a separate see-through image that leaves the precipitation clear.
     """
     if source == "mrms":
         lats, lons, precip = mrms.read_accum(valid, fxx, data)
@@ -406,20 +455,19 @@ def plot_accum(
     )
     colorbar.ax.tick_params(labelsize=9)
     path = _save(fig, output, "accum", source, valid, fxx, region)
-    if source == "mrms" and satellite.available(valid, data):
-        # The analysis is on a regular grid, so its cells can be looked up.
-        north, west = lats[0, 0], lons[0, 0]
-        dy, dx = lats[1, 0] - north, lons[0, 1] - west
+    clouds = None
+    if source == "mrms":
+        if satellite.available(valid, data):
+            clouds = _satellite_clouds(valid, data)
+    elif models.has_clouds(source, valid, fxx, data):
+        clouds = _model_clouds(source, valid, fxx, data, area)
+    if clouds:
+        look_up = _nearest(lats, lons, MODELS[source].grid if source in MODELS else "+proj=latlong")
+        colored = precip >= ACCUM_LEVELS[0]
 
         def covered(lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
-            rows, columns = np.rint((lats - north) / dy), np.rint((lons - west) / dx)
-            ny, nx = precip.shape
-            inside = (rows >= 0) & (rows < ny) & (columns >= 0) & (columns < nx)
-            at = np.where(inside, rows, 0).astype(int), np.where(inside, columns, 0).astype(int)
-            return inside & (precip[at] >= ACCUM_LEVELS[0])
+            return look_up(colored, lats, lons, False)
 
-        _save_overlay(
-            fig, path, "clouds", lambda ax: _draw_clouds(ax, area, valid, data, covered)
-        )
+        _save_overlay(fig, path, "clouds", lambda ax: _draw_clouds(ax, area, clouds, covered))
     _save_fronts(fig, path, valid, data)
     return path

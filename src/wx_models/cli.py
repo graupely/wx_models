@@ -85,6 +85,7 @@ def download(args: argparse.Namespace) -> bool:
     for forecast in forecasts(args):
         if "accum" in args.product:
             jobs.append(partial(models.download_accum, *forecast, args.data))
+            jobs.append(partial(models.download_clouds, *forecast, args.data))
         if "ptype" in args.product:
             jobs.append(partial(models.download_ptype, *forecast, args.data))
             jobs.append(partial(models.download_weather, *forecast, args.data))
