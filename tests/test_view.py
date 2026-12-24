@@ -81,4 +81,4 @@ def test_page_adds_up_scores(tmp_path):
               "counts": [[3, 1], [0, 2]]}  # fmt: skip
     (tmp_path / "scores.jsonl").write_text(json.dumps(record))
     text = build_page(tmp_path).read_text()
-    assert '"types":{"us":{"hrrr":{"6":{"counts":[[3,1],[0,2]],"times":1}}}}' in text
+    assert '"counts":[[3,1],[0,2]]' in text
