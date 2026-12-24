@@ -469,7 +469,7 @@ function show() {
     const found = find(key, valid, fxx);
     return found ? drawMap(key, found, stations?.list ?? [])
       : make("p", `There is no ${names.source[key]} map for this time. Its forecasts stop before then, or the run was not ready yet.`);
-  }), ...(stations ? [drawProfile(stations)] : []), ...(state.view === "past" ? drawCard(valid, +fxx) : []));
+  }), ...(stations ? [drawProfile(stations)] : offerProfiles(valid)), ...(state.view === "past" ? drawCard(valid, +fxx) : []));
   if (stations) fillProfile(stations);
   for (const [key, left] of scrolled) if (el(`map-${key}`)) el(`map-${key}`).scrollLeft = left;
   // Fetch the maps for the times on either side, so stepping feels immediate.
@@ -528,6 +528,25 @@ function pickStation(id, scroll) {
   show();
   document.documentElement.style.setProperty("--top", `${document.querySelector("header").offsetHeight}px`);
   if (scroll) el("profile").scrollIntoView({ block: "start" });
+}
+
+// Most times and lengths have none, so say where they are.
+function offerProfiles(valid) {
+  const times = Object.keys(profileFiles).filter(v => choices().some(p => p.valid === v)).sort();
+  if (state.view !== "past" || state.product !== "ptype" || !times.length || hasProfiles(valid, el("fxx").value)) return [];
+  const box = make("section"), closest = times.reduce((a, b) => Math.abs(time(b) - time(valid)) <= Math.abs(time(a) - time(valid)) ? b : a);
+  const button = make("button", `Show profiles for ${dayHour(time(closest))}`);
+  button.addEventListener("click", () => {
+    drawn.add("profiles");
+    el("fxx").value = 6;
+    wanted = time(closest);
+    listTimes();
+    show();
+    scrollTo(0, 0);
+  });
+  box.id = "profile";
+  box.append(make("h2", "Profiles at stations"), make("p", "These are for 6-hour forecasts, every 6 hours."), button);
+  return [box];
 }
 
 function drawProfile({ note, list, airport: home }) {
