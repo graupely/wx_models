@@ -11,6 +11,7 @@ from functools import cache
 from pathlib import Path
 
 import numpy as np
+from scipy import stats
 from scipy.ndimage import uniform_filter
 
 from wx_models import asos, models, mrms
@@ -20,6 +21,10 @@ from wx_models.verify import GridMatcher, count_types
 FILE = "scores.jsonl"
 TIME = "%Y%m%d_%H"
 SUMMARY_DAYS = 30
+# A score needs this many boxes or station reports, and its 95% range this many days with some.
+LEAST_CASES = 20
+LEAST_DAYS = 10
+RESAMPLES = 4000
 # Amounts are for the end of each forecast, so that long and short ones cover the same hours.
 PERIOD_HOURS = 6
 THRESHOLDS = (0.01, 0.1, 0.5, 1)  # inches
@@ -207,20 +212,102 @@ def update(times: Iterable[datetime], lengths: Iterable[int], data: Path, path: 
     return not problems
 
 
-def _add(first, second):
-    """Add up numbers in dictionaries and lists of the same shape."""
-    if isinstance(first, dict):
-        return {key: _add(first[key], second[key]) for key in first}
-    if isinstance(first, list):
-        return [_add(*pair) for pair in zip(first, second)]
-    return round(first + second, 4)
+@cache
+def _draws(days: int) -> np.ndarray:
+    """Return how often each day is drawn in each resample."""
+    return np.random.default_rng(0).multinomial(days, np.full(days, 1 / days), size=RESAMPLES)
+
+
+def _interval(samples: np.ndarray, days: int) -> tuple[float, float]:
+    """Return the 95% range of resampled values.
+
+    With few days, resampling gives a range that is too narrow. The cutoffs are moved
+    outward by as much as Student's t is wider than a normal distribution.
+    """
+    tail = stats.norm.cdf(np.sqrt(days / (days - 1)) * stats.t.ppf(0.025, days - 1))
+    low, high = np.nanquantile(samples, [tail, 1 - tail])
+    return float(low), float(high)
+
+
+class _Ratio:
+    """A score that is one sum divided by another, both added up over days.
+
+    *cases* counts what it rests on each day, such as station reports. Whole days are
+    resampled, as places and hours in one storm are not independent.
+    """
+
+    def __init__(self, top, bottom, cases, flip: bool = False):
+        self.top, self.bottom = np.array(top, dtype=float), np.array(bottom, dtype=float)
+        self.cases, self.flip = np.array(cases), flip
+        self.days = int((self.cases > 0).sum())
+
+    def _divide(self, top, bottom):
+        ratio = np.divide(top, bottom, out=np.full(np.shape(top), np.nan), where=bottom > 0)
+        return 1 - ratio if self.flip else ratio
+
+    def _samples(self) -> np.ndarray:
+        draws = _draws(self.top.size)
+        return self._divide(draws @ self.top, draws @ self.bottom)
+
+    def _has_range(self) -> bool:
+        return self.days >= LEAST_DAYS and self.cases.sum() >= LEAST_CASES
+
+    def beats(self, other: _Ratio) -> bool:
+        """Whether this is higher on the same days, by more than chance would explain."""
+        if not (self._has_range() and other._has_range()):
+            return False
+        gain = self._samples() - other._samples()
+        return _interval(gain, min(self.days, other.days))[0] > 0
+
+    def summary(self) -> dict:
+        found = {"cases": int(self.cases.sum()), "days": self.days, "value": None}
+        if found["cases"] >= LEAST_CASES:
+            value = self._divide(self.top.sum(), self.bottom.sum())
+            found["value"] = round(float(value), 4) if np.isfinite(value) else None
+        if self._has_range():
+            low, high = _interval(self._samples(), self.days)
+            if low < high:  # days that are all the same say nothing about the range
+                found["low"], found["high"] = round(low, 4), round(high, 4)
+        return found
+
+
+def _ratios(kind: str, days: list[list[dict]]) -> dict[str, list[_Ratio]]:
+    """Return the scores for one region, model and length, from its records by day."""
+
+    def daily(value) -> list:
+        return [sum(value(record) for record in day) for day in days]
+
+    if kind == "amounts":
+        levels = {
+            name: np.array(daily(lambda r, name=name: np.array([x[name] for x in r["levels"]])))
+            for name in ("error", "worst", "observed")
+        }
+        total = [daily(lambda r, name=name: r[name]) for name in ("forecast", "observed")]
+        columns = zip(*(values.T for values in levels.values()))
+        return {
+            "total": [_Ratio(*total, levels["observed"][:, 0])],
+            "placement": [_Ratio(*column, flip=True) for column in columns],
+        }
+    counts = np.array(daily(lambda r: np.array(r["counts"])))
+    types = range(1, counts.shape[1])
+    reported, forecast = counts.sum(axis=2), counts.sum(axis=1)
+    return {
+        "caught": [_Ratio(counts[:, i, i], reported[:, i], reported[:, i]) for i in types],
+        "right": [_Ratio(counts[:, i, i], forecast[:, i], forecast[:, i]) for i in types],
+    }
+
+
+def _day(record: dict) -> str:
+    """Return the UTC day that a record's precipitation fell on."""
+    end = datetime.strptime(record["valid"], TIME)
+    return f"{end - timedelta(hours=PERIOD_HOURS):%Y%m%d}"
 
 
 def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
     """Add up the latest scores for each region, model and forecast length.
 
     At lengths that both models have, only times with scores for both count, so that
-    neither gets easier weather.
+    neither gets easier weather. *better* says that a model beats the other one there.
     """
     records = read(path)
     if not records:
@@ -228,30 +315,42 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
     last = datetime.strptime(max(record["valid"] for record in records), TIME)
     first = f"{last - timedelta(days=days):{TIME}}"
     records = [record for record in records if record["valid"] > first]
-    have = {}
+    have, groups = {}, {}
     for record in records:
         case = have.setdefault((record["kind"], record["fxx"]), {})
         case.setdefault(record["model"], set()).add(record["valid"])
-    sums = {"amounts": {}, "types": {}}
     for record in records:
         fair = set.intersection(*have[record["kind"], record["fxx"]].values())
-        if record["valid"] not in fair:
-            continue
-        values = {name: record[name] for name in ("forecast", "observed", "levels", "counts")
-                  if name in record}  # fmt: skip
-        values["times"] = 1
-        by_length = (
-            sums[record["kind"]]
-            .setdefault(record["region"], {})
-            .setdefault(record["model"], {})
-        )
-        fxx = record["fxx"]
-        by_length[fxx] = _add(by_length[fxx], values) if fxx in by_length else values
+        if record["valid"] in fair:
+            group = groups.setdefault((record["kind"], record["region"], record["fxx"]), {})
+            by_day = group.setdefault(record["model"], {})
+            by_day.setdefault(_day(record), []).append(record)
+    summary = {"amounts": {}, "types": {}}
+    for (kind, region, fxx), group in groups.items():
+        ratios = {
+            model: _ratios(kind, [by_day[day] for day in sorted(by_day)])
+            for model, by_day in group.items()
+        }
+        for model, scored in ratios.items():
+            found = {"times": sum(len(day) for day in group[model].values())}
+            others = [ratios[other] for other in ratios if other != model]
+            for name, parts in scored.items():
+                found[name] = [part.summary() for part in parts]
+                # A total is best when it is neither too high nor too low.
+                if name != "total":
+                    for i, part in enumerate(parts):
+                        found[name][i]["better"] = any(part.beats(o[name][i]) for o in others)
+            if kind == "types":
+                tables = [np.array(r["counts"]) for day in group[model].values() for r in day]
+                found["counts"] = sum(tables).tolist()
+            summary[kind].setdefault(region, {}).setdefault(model, {})[fxx] = found
     valids = sorted({record["valid"] for record in records})
     return {
         "first": valids[0],
         "last": valids[-1],
         "times": len(valids),
+        "days": len({_day(record) for record in records}),
+        "least": {"cases": LEAST_CASES, "days": LEAST_DAYS},
         "thresholds": THRESHOLDS,
-        **sums,
+        **summary,
     }

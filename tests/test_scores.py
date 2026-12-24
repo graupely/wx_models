@@ -61,27 +61,79 @@ def test_cases_give_gfs_short_amounts_but_no_types():
     assert scores.cases("hrrr", VALID, (1, 72)) == [("amounts", 1), ("types", 1)]
 
 
-def record(model, hours_ago, fxx=6, amount=1):
+def record(model, hours_ago, fxx=6, amount=1, error=1):
     valid = f"{VALID - timedelta(hours=hours_ago):{scores.TIME}}"
+    level = {"error": error, "worst": 4, "forecast": 25, "observed": 25}
     return {"model": model, "valid": valid, "kind": "amounts", "fxx": fxx, "region": "us",
-            "forecast": amount, "observed": 2, "levels": [{"error": 1, "worst": 4}]}  # fmt: skip
+            "forecast": amount, "observed": 2, "levels": [level]}  # fmt: skip
+
+
+def types(model, hours_ago, rain_right, rain_reports=10):
+    counts = np.zeros((5, 5), dtype=int)
+    counts[1, 1], counts[1, 0], counts[0, 1] = rain_right, rain_reports - rain_right, 10
+    return {**record(model, hours_ago), "kind": "types", "counts": counts.tolist()}
+
+
+def summarize(tmp_path, rows):
+    path = tmp_path / scores.FILE
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return scores.summarize(path)
 
 
 def test_summary_adds_up_times_that_both_models_have(tmp_path):
-    path = tmp_path / scores.FILE
-    assert scores.summarize(path) is None
+    assert scores.summarize(tmp_path / scores.FILE) is None
     rows = [record("hrrr", 0), record("gfs", 0), record("hrrr", 6, amount=3), record("gfs", 6)]
     rows += [record("hrrr", 12), record("gfs", 12, fxx=72)]  # one model, or one length, only
     rows.append(record("hrrr", 24 * 31))  # too long ago
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    summary = scores.summarize(path)
+    summary = summarize(tmp_path, rows)
     assert (summary["first"], summary["last"], summary["times"]) == ("20261223_12", "20261224_00", 3)
+    assert summary["days"] == 1  # what fell by 00 UTC belongs to the day before
     amounts = summary["amounts"]["us"]
     assert amounts["hrrr"][6] == {
-        "forecast": 4, "observed": 4, "levels": [{"error": 2, "worst": 8}], "times": 2,
-    }  # fmt: skip
-    assert amounts["gfs"][6]["forecast"] == 2
+        "times": 2,
+        "total": [{"cases": 50, "days": 1, "value": 1}],
+        "placement": [{"cases": 50, "days": 1, "value": 0.75, "better": False}],
+    }
+    assert amounts["gfs"][6]["total"][0]["value"] == 0.5
     assert amounts["gfs"][72]["times"] == 1
+
+
+def test_summary_of_types(tmp_path):
+    found = summarize(tmp_path, [types("hrrr", 0, 8), types("hrrr", 6, 6)])["types"]["us"]
+    assert found["hrrr"][6]["caught"][0]["value"] == 0.7
+    assert found["hrrr"][6]["right"][0]["value"] == round(14 / 34, 4)
+    assert found["hrrr"][6]["caught"][1]["value"] is None  # no snow
+    assert found["hrrr"][6]["counts"][1][1] == 14
+    found = summarize(tmp_path, [types("hrrr", 0, 8)])["types"]["us"]
+    assert found["hrrr"][6]["caught"][0]["value"] is None  # only 10 reports
+
+
+def test_ranges_need_enough_days_with_the_event(tmp_path):
+    def score(wet, dry):
+        rows = [types("hrrr", 24 * day, 5 + day % 3) for day in range(wet)]
+        rows += [types("hrrr", 24 * (wet + day), 0, 0) for day in range(dry)]
+        return summarize(tmp_path, rows)["types"]["us"]["hrrr"][6]["caught"][0]
+
+    assert "low" not in score(9, 5)
+    found = score(10, 5)
+    assert found["low"] < found["value"] < found["high"]
+
+
+def test_better_compares_the_same_days(tmp_path):
+    # Days differ far more than the models do, so the ranges overlap.
+    errors = np.random.default_rng(1).uniform(0.5, 3, 12)
+    steady = [record("hrrr", 24 * i, error=error) for i, error in enumerate(errors)]
+    steady += [record("gfs", 24 * i, error=error * 1.1) for i, error in enumerate(errors)]
+    found = summarize(tmp_path, steady)["amounts"]["us"]
+    hrrr, gfs = (found[model][6]["placement"][0] for model in ("hrrr", "gfs"))
+    assert hrrr["low"] < gfs["value"] < hrrr["value"]
+    assert hrrr["better"] and not gfs["better"]
+    # A lead that changes sides from day to day is not one.
+    mixed = [record("hrrr", 24 * i, error=error) for i, error in enumerate(errors)]
+    mixed += [record("gfs", 24 * i, error=error * (1.3 if i % 2 else 0.75))
+              for i, error in enumerate(errors)]  # fmt: skip
+    found = summarize(tmp_path, mixed)["amounts"]["us"]
+    assert not any(found[model][6]["placement"][0]["better"] for model in ("hrrr", "gfs"))
 
 
 def test_update_keeps_old_scores_and_tries_failures_again(tmp_path, monkeypatch, capsys):

@@ -63,6 +63,8 @@ img { display: block; width: 100%; height: auto; background: #fff }
 .types td, .types th { padding: 8px 4px; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid) }
 .types th:first-child { text-align: left }
 .types td { background: color-mix(in srgb, var(--hrrr) var(--share, 0%), transparent) }
+.types small { display: block; font-size: 11px; color: var(--quiet) }
+.compare { margin: 8px 0 }
 .types .right { font-weight: 700; outline: 2px solid var(--ink); outline-offset: -2px }
 @media (max-width: 600px) {
   header { padding: 6px 12px; gap: 6px }
@@ -135,6 +137,9 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <p>The placement score is 1 when the amounts are in the right places and 0 when they are all in the wrong ones. It
     looks about 40 miles around each point, so a near miss counts as partly right. Points are left out where MRMS had
     too little of an amount to judge.</p>
+    <p>The bars show the 95% range. A ring marks a length where that model's placement is better than the other's by more
+    than chance would explain, on the same days. About 1 comparison in 20 gets a ring by luck, so trust several in a row
+    over a single one. If one storm lasts several days, the bars are too short.</p>
     <p id="score-mountains">MRMS often misses snow in the mountains, so a model that looks too wet in Colorado may not
     be.</p>
     <details class="numbers"><summary>Show the numbers</summary><div id="score-numbers"></div></details>
@@ -428,18 +433,15 @@ function show() {
 
 const scoredLengths = kind => [...new Set(scored.flatMap(key =>
   Object.keys(scores[kind][state.place]?.[key] ?? {}).map(Number)))].sort((a, b) => a - b);
-const LEAST = 20; // boxes with an amount in MRMS, for a placement score that means something
-function placement(sums, i) {
-  const level = sums?.levels[i];
-  return level && level.observed >= LEAST ? 1 - level.error / level.worst : null;
-}
-const wetness = sums => sums?.observed > 0 ? 100 * (sums.forecast / sums.observed - 1) : null;
+const spread = (score, text) => score?.low == null ? "" : `${text(score.low)} to ${text(score.high)}`;
+const wetter = ratio => ratio == null ? null : 100 * (ratio - 1);
 const percent = value => value == null ? "–" : `${value > 0 ? "+" : ""}${Math.round(value)}%`;
 const share = value => value == null ? "–" : value.toFixed(2);
 
 function drawScores() {
-  const few = scores.times < 40 ? " That is still few, so they say more about this weather than about the models." : "";
-  el("score-times").textContent = `These scores are from ${scores.times} times, ${dayHour(time(scores.first))} to ${dayHour(time(scores.last))}, 6 hours apart.${few}`;
+  const { days, least } = scores;
+  const few = days < least.days ? ` That is too few to tell the models apart, so they say more about this weather. The 95% ranges appear once an amount or type has come up on ${least.days} days.` : "";
+  el("score-times").textContent = `These scores are from ${scores.times} times on ${days} days, ${dayHour(time(scores.first))} to ${dayHour(time(scores.last))}.${few}`;
   const amounts = state.product === "accum";
   el("score-totals").hidden = !amounts;
   el("score-types").hidden = amounts;
@@ -447,15 +449,24 @@ function drawScores() {
   if (amounts) drawTotals(); else drawTypes();
 }
 
+function withRange(score, text) {
+  const range = spread(score, text);
+  return `${text(score?.value)}${range && ` (${range})`}`;
+}
+
 function drawTotals() {
   const lengths = scoredLengths("amounts"), of = (key, fxx) => scores.amounts[state.place]?.[key]?.[fxx];
   const inch = limit => limit === 1 ? "1 inch" : `${limit} inches`;
-  const panels = [["Total compared with MRMS", wetness, percent],
-    ...scores.thresholds.map((limit, i) => [`Placement score, ${inch(limit)} or more`, sums => placement(sums, i), share])];
+  const panels = [["Total compared with MRMS", sums => sums?.total[0], ratio => percent(wetter(ratio))],
+    ...scores.thresholds.map((limit, i) => [`Placement score, ${inch(limit)} or more`, sums => sums?.placement[i], share])];
   el("score-panels").replaceChildren(...panels.map(([title]) => { const box = make("div"); box.append(make("h2", title)); return box; }));
-  panels.forEach(([title, value, text], panel) => {
+  panels.forEach(([title, score, text], panel) => {
     const box = el("score-panels").children[panel], width = box.clientWidth, left = 44, height = 170;
-    const values = scored.flatMap(key => lengths.map(fxx => value(of(key, fxx)))).filter(v => v != null);
+    const scale = value => value == null || panel ? value : wetter(value);
+    const values = scored.flatMap(key => lengths.flatMap(fxx => {
+      const found = score(of(key, fxx));
+      return found?.value == null ? [] : [found.value, found.low, found.high].map(scale);
+    })).filter(v => v != null);
     if (!values.length) { box.append(make("p", "MRMS has not had enough of this amount yet.")); return; }
     let low = 0, high = 1, gap = 0.25;
     if (!panel) {
@@ -477,13 +488,15 @@ function drawTotals() {
       let path = "", joined = false;
       const dots = [];
       lengths.forEach((fxx, i) => {
-        const v = value(of(key, fxx));
+        const found = score(of(key, fxx)), v = scale(found?.value), at = x(i) + (key === "gfs" ? 3 : -3);
         if (v == null || fxx === 6) joined = false;
         if (v == null) return;
-        path += `${joined ? "L" : "M"}${x(i)},${y(v)}`;
+        path += `${joined ? "L" : "M"}${at},${y(v)}`;
         joined = true;
-        const dot = svgNode("circle", { cx: x(i), cy: y(v), r: 4, fill: `var(--${key})`, stroke: "var(--bg)", "stroke-width": 1.5 });
-        dot.append(svgNode("title", {}, `${names.source[key]}, ${fxx} hours: ${text(v)}`));
+        if (found.low != null) dots.push(svgNode("line", { x1: at, x2: at, y1: y(scale(found.low)), y2: y(scale(found.high)), stroke: `var(--${key})`, "stroke-width": 1.5 }));
+        if (found.better) dots.push(svgNode("circle", { cx: at, cy: y(v), r: 7.5, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5 }));
+        const dot = svgNode("circle", { cx: at, cy: y(v), r: 4, fill: `var(--${key})`, stroke: "var(--bg)", "stroke-width": 1.5 });
+        dot.append(svgNode("title", {}, `${names.source[key]}, ${fxx} hours: ${text(found.value)}${found.low == null ? "" : `, 95% range ${spread(found, text)}`}`));
         dots.push(dot);
       });
       svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${key})`, "stroke-width": 2 }), ...dots);
@@ -498,8 +511,8 @@ function drawTotals() {
     ...scores.thresholds.flatMap(limit => [...heads.map(name => `${name} ${limit} in`), "MRMS boxes"])], "th"));
   for (const fxx of lengths) {
     const sums = scored.map(key => of(key, fxx)), any = sums.find(Boolean);
-    table.append(cells(make("tr"), [fxx, any.times, ...sums.map(s => percent(wetness(s))),
-      ...scores.thresholds.flatMap((_, i) => [...sums.map(s => share(placement(s, i))), any.levels[i].observed])]));
+    table.append(cells(make("tr"), [fxx, any.times, ...sums.map(s => withRange(s?.total[0], ratio => percent(wetter(ratio)))),
+      ...scores.thresholds.flatMap((_, i) => [...sums.map(s => withRange(s?.placement[i], share)), any.placement[i].cases])]));
   }
   el("score-numbers").replaceChildren(table,
     make("p", "Times is how many forecasts are added up. MRMS boxes is how often a box of about 15 miles got the amount, over all of them."));
@@ -507,10 +520,30 @@ function drawTotals() {
 
 function drawTypes() {
   const fxx = +el("fxx").value, kinds = ["Dry", "Rain", "Snow", "Freezing rain", "Ice pellets"], order = [1, 2, 3, 4, 0];
+  const part100 = value => value == null ? "–" : `${Math.round(value * 100)}%`;
+  // As on the maps, the shortest GFS forecast stands in for its type at 1 and 3 hours.
+  const used = Object.fromEntries(scored.map(key => {
+    const found = scores.types[state.place]?.[key] ?? {}, length = !found[fxx] && fxx < 6 ? 6 : fxx;
+    return [key, { length, sums: found[length] }];
+  }));
+  const compare = make("table"), heads = scored.map(key => names.source[key]);
+  compare.className = "types compare";
+  const above = make("tr"), measures = [["Caught", "caught"], ["Right when forecast", "right"]];
+  above.append(make("th", ""), ...measures.map(([label]) => { const head = make("th", label); head.colSpan = 2; return head; }));
+  compare.append(above, cells(make("tr"), ["", ...heads, ...heads], "th"));
+  for (const type of [1, 2, 3, 4]) {
+    const line = make("tr");
+    line.append(make("th", kinds[type]));
+    for (const [, name] of measures) for (const key of scored) {
+      const { length, sums } = used[key], score = sums?.[name][type - 1], cell = make("td", part100(score?.value));
+      if (score?.low != null) cell.append(make("small", `${Math.round(score.low * 100)}–${Math.round(score.high * 100)}`));
+      if (score?.better && length === fxx) cell.className = "right";
+      line.append(cell);
+    }
+    compare.append(line);
+  }
   const parts = scored.flatMap(key => {
-    const found = scores.types[state.place]?.[key] ?? {};
-    // As on the maps, the shortest GFS forecast stands in for its type at 1 and 3 hours.
-    const length = !found[fxx] && fxx < 6 ? 6 : fxx, sums = found[length];
+    const { length, sums } = used[key];
     const title = make("h2", `${names.source[key]} ${length}-hour forecast`);
     if (!sums) return [title, make("p", `${names.source[key]} forecasts stop before then.`)];
     const table = make("table");
@@ -520,7 +553,7 @@ function drawTypes() {
       const total = sums.counts[row].reduce((a, b) => a + b, 0), line = make("tr");
       line.append(make("th", kinds[row]));
       for (const column of order) {
-        const part = total ? sums.counts[row][column] / total * 100 : null;
+        const part = total >= scores.least.cases ? sums.counts[row][column] / total * 100 : null;
         const cell = make("td", part == null ? "–" : part > 0 && part < 1 ? "<1%" : `${Math.round(part)}%`);
         if (row === column) cell.className = "right";
         if (part) cell.style.setProperty("--share", `${part * 0.5}%`);
@@ -532,9 +565,13 @@ function drawTypes() {
     return [title, table, make("p", `Added up over ${sums.times} times.`)];
   });
   el("score-types").replaceChildren(
+    make("h2", "How the models compare"), compare,
+    make("p", "Caught is the share of reports of a type that the model had. Right when forecast is the share of its forecasts of a type that a station reported. A model that has rain everywhere catches it all, so look at both."),
+    make("p", "Small numbers are the 95% range. An outline marks a model that is better than the other by more than chance would explain, on the same days."),
+    make("p", "Models have precipitation in many places where it is too light for a station to report, so the second share looks low for both."),
     make("p", "Each row shows what the model said where stations reported that type. The outlined boxes are where it was right. Frz. is freezing rain and Ice is ice pellets."),
     ...parts,
-    make("p", "A mix counts as one type, in this order: freezing rain, ice pellets, snow, rain. The last row shows how often the model had precipitation at a dry station. Percentages of only a few reports mean little."),
+    make("p", `A mix counts as one type, in this order: freezing rain, ice pellets, snow, rain. The last row shows how often the model had precipitation at a dry station. There are no percentages for fewer than ${scores.least.cases} reports.`),
     ...(fxx < 6 ? [make("p", "GFS only starts every 6 hours, so its 6-hour forecast is shown.")] : []));
 }
 

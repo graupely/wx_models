@@ -84,6 +84,11 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - **Scores of types** count each station once, by the type first in the order above. So they can
   differ slightly from the POD and FAR on the maps, where a mix counts towards each of its types.
 - **HRRR and GFS** are only compared over times for which both have a score.
+- **95% ranges of scores** come from drawing whole days at random 4,000 times, as places and hours in
+  one storm are not independent. They need 10 days with the amount or type. To say that one model is
+  better, both are scored on the same drawn days, and the range of the difference must leave out zero.
+  In a test with made-up scores of equal models, 6% were called different by mistake. When days are
+  alike because a storm lasts, the ranges of single scores are too narrow, but that test holds up.
 - **Times** on the maps and the page are Mountain time. Data files, options and the names of
   model runs use UTC. Forecast maps are for 6 AM to 9 PM Mountain, every 3 hours.
 - **Forecast maps** use the newest run that both models have finished, so their totals start
