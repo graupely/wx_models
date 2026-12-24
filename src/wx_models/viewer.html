@@ -120,6 +120,8 @@ img { display: block; width: 100%; height: auto; background: #fff }
 <section id="airport" hidden>
   <h1 id="airport-name"></h1>
   <p id="latest"></p>
+  <p id="low"></p>
+  <p id="high"></p>
   <p id="runs"></p>
   <div id="legend"></div>
   <div id="reading" aria-live="polite"></div>
@@ -149,6 +151,8 @@ const format = options => {
   return ms => f.format(ms);
 };
 const dayHour = format({ weekday: "short", month: "short", day: "numeric", hour: "numeric" });
+const shortHour = format({ weekday: "short", hour: "numeric" });
+const mountainHour = format({ hour: "2-digit", hourCycle: "h23" });
 const dayMinute = format({ weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 const localHour = ms => +format({ hour: "numeric", hourCycle: "h23" })(ms);
 const HOUR = 3600e3;
@@ -406,10 +410,25 @@ function read() {
   el("reading").replaceChildren(table);
 }
 
+// The night is 6 PM to 9 AM and the day 9 AM to 6 PM, Mountain time. In its last 3 hours, the next one is shown.
+const nights = { ends: 9, hours: 15 }, days = { ends: 18, hours: 9 };
+function extreme(key, { ends, hours }, better) {
+  let end = Math.ceil(now / HOUR) * HOUR + 3 * HOUR;
+  while (+mountainHour(end) !== ends) end += HOUR;
+  return airport.series[key].filter(row => row.temp != null && row.ms > now && row.ms >= end - hours * HOUR && row.ms <= end)
+    .reduce((a, b) => !a || better(b.temp, a.temp) ? b : a, null);
+}
+const predicted = (period, better) => ["hrrr", "gfs"].map(key => {
+  const row = extreme(key, period, better);
+  return `${lines[key]} ${degrees(row)}${row ? ` (${shortHour(row.ms)})` : ""}`;
+}).join(", ");
+
 function drawAirport() {
   const observed = airport.series.observed, last = observed.at(-1);
   el("airport-name").textContent = `${airport.name.split("/")[0]} airport (${airport.station})`;
   el("latest").textContent = last ? `${degrees(last)}, wind ${wind(last)}${last.wind >= 1 ? " mph" : ""}. Reported ${dayMinute(last.ms)}.` : "There are no recent reports.";
+  el("low").textContent = `Overnight low predicted: ${predicted(nights, (a, b) => a < b)}.`;
+  el("high").textContent = `Daytime high predicted: ${predicted(days, (a, b) => a > b)}.`;
   const runs = key => airport.runs[key].map(run => String(new Date(run * 1000).getUTCHours()).padStart(2, "0")).join(" and ")
     + (airport.runs[key].length > 1 ? " UTC runs" : " UTC run");
   el("runs").textContent = `Updated ${dayMinute(now)}. HRRR is from the ${runs("hrrr")}, GFS from the ${runs("gfs")}.`;
