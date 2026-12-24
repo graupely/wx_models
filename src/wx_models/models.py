@@ -197,17 +197,41 @@ def _total_field(fxx: int) -> str:
     return f"APCP:surface:{period} acc fcst"
 
 
-def download_point(model: str, valid: datetime, fxx: int, data: Path) -> Path:
+def _point_files(model: str, fxx: int) -> list[tuple[str, str, list[str]]]:
+    """List the product, address and fields of the files needed for charts at one place.
+
+    The finer GFS file follows the terrain better, but has no gusts.
+    """
+    names = ["TMP:2 m above ground", "UGRD:10 m above ground", "VGRD:10 m above ground"]
+    fields = [f"{name}:{fxx} hour fcst" for name in names]
+    gust = f"GUST:surface:{fxx} hour fcst"
+    url, rate_url = MODELS[model].url, MODELS[model].rate_url
+    if not rate_url:
+        return [("point", url, [*fields, gust, _total_field(fxx)])]
+    first, last = rate_blocks(fxx)[-1]
+    rate = f"PRATE:surface:{first}-{last} hour ave fcst"
+    return [("surface", rate_url, [*fields, rate]), ("gust", url, [gust])]
+
+
+def download_point(model: str, valid: datetime, fxx: int, data: Path) -> list[Path]:
     """Download temperature, wind and precipitation, for charts at one place."""
-    url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
-    names = (
-        "TMP:2 m above ground",
-        "UGRD:10 m above ground",
-        "VGRD:10 m above ground",
-        "GUST:surface",
-    )
-    fields = [f"{name}:{fxx} hour fcst" for name in names] + [_total_field(fxx)]
-    return _download(url, fields, _path(data, model, valid, fxx, "point"))
+    run = valid - timedelta(hours=fxx)
+    return [
+        _download(url.format(run=run, fxx=fxx), fields, _path(data, model, valid, fxx, product))
+        for product, url, fields in _point_files(model, fxx)
+    ]
+
+
+def download_terrain(model: str, run: datetime, data: Path) -> list[Path]:
+    """Download the height of the ground in each grid that ``download_point`` uses."""
+    return [
+        _download(
+            url.format(run=run, fxx=1),
+            ["HGT:surface:1 hour fcst"],
+            _path(data, model, run + HOUR, 1, f"{product}terrain"),
+        )
+        for product, url, _ in _point_files(model, 1)
+    ]
 
 
 def _periods(

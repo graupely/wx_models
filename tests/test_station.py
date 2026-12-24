@@ -45,31 +45,83 @@ def test_a_broken_gauge_is_not_a_dry_hour(requests_mock):
     assert row["precip"] is None
 
 
+LATS, LONS = np.arange(41.0, 38, -1), np.arange(253.0, 257)
+
+
+def field(value, at_point):
+    """Return a field with its own value at 40 N, 105 W."""
+    values = np.full((3, 4), float(value))
+    values[1, 2] = at_point
+    return values
+
+
 def test_forecast_reads_the_nearest_point(tmp_path, write_grib):
     run = NOW - timedelta(hours=1)
-    lats, lons = np.arange(41.0, 38, -1), np.arange(253.0, 257)
+    write_grib(tmp_path / "hrrr_pointterrain_20261223_12z_f001.grib2", {"orog": field(0, 1500)},
+               LATS, LONS)  # fmt: skip
     for fxx, total in ((1, 2.54), (2, 7.62)):
-        shape = (3, 4)
-        fields = {
-            "2t": np.full(shape, 280.0),
-            "10u": np.full(shape, 0.0),
-            "10v": np.full(shape, 10.0),  # from the south
-            "gust": np.full(shape, 15.0),
-            "tp": np.full(shape, 99.0),
-        }
-        fields["2t"][1, 2] = 273.15
-        fields["tp"][1, 2] = total
-        write_grib(tmp_path / f"gfs_point_20261223_12z_f00{fxx}.grib2", fields, lats, lons)
-    rows = station.forecast("gfs", run, 1, 2, 40.1, -104.9, tmp_path)
+        fields = {"2t": field(280, 273.15), "10u": field(0, 0), "10v": field(10, 10),
+                  "gust": field(15, 15), "tp": field(99, total)}  # fmt: skip
+        write_grib(tmp_path / f"hrrr_point_20261223_12z_f00{fxx}.grib2", fields, LATS, LONS)
+    rows = station.forecast("hrrr", run, 1, 2, 40.1, -97.5 - 7.4, 1535, tmp_path)
     assert [row["temp"] for row in rows] == [32, 32]
     assert [row["precip"] for row in rows] == [pytest.approx(0.1), pytest.approx(0.2)]
-    assert (rows[0]["wind"], rows[0]["gust"], rows[0]["dir"]) == (22.4, 33.6, 180)
+    # From the south on the HRRR grid, which is turned by about 5 degrees here.
+    assert (rows[0]["wind"], rows[0]["gust"], rows[0]["dir"]) == (22.4, 33.6, 175)
     # Starting later still gives the precipitation of one hour, not of the run so far.
-    assert station.forecast("gfs", run, 2, 2, 40.1, -104.9, tmp_path) == rows[1:]
+    assert station.forecast("hrrr", run, 2, 2, 40.1, -104.9, 1535, tmp_path) == rows[1:]
+
+
+def test_gfs_adds_up_rates_and_takes_gusts_from_its_other_file(tmp_path, write_grib):
+    run = NOW - timedelta(hours=1)
+    fine = LONS[1:]
+    write_grib(tmp_path / "gfs_surfaceterrain_20261223_12z_f001.grib2",
+               {"orog": field(0, 1500)[:, 1:]}, LATS, fine)  # fmt: skip
+    write_grib(tmp_path / "gfs_gustterrain_20261223_12z_f001.grib2", {"orog": field(0, 1500)},
+               LATS, LONS)  # fmt: skip
+    # Rates are averages since the last multiple of 6 hours. It rains 1 mm in the sixth hour,
+    # 2 mm in the seventh and none in the eighth.
+    rates = dict.fromkeys(range(1, 6), 0) | {6: 1 / 6, 7: 2, 8: 1}
+    for fxx, rate in rates.items():
+        fields = {"2t": field(280, 273.15), "10u": field(0, 0), "10v": field(10, 10),
+                  "prate": field(9, rate / 3600)}  # fmt: skip
+        fields = {name: values[:, 1:] for name, values in fields.items()}
+        write_grib(tmp_path / f"gfs_surface_20261223_12z_f00{fxx}.grib2", fields, LATS, fine)
+        write_grib(tmp_path / f"gfs_gust_20261223_12z_f00{fxx}.grib2", {"gust": field(1, 15)},
+                   LATS, LONS)  # fmt: skip
+    rows = station.forecast("gfs", run, 1, 8, 40.1, -104.9, 1535, tmp_path)
+    inches = [0] * 5 + [1 / 25.4, 2 / 25.4, 0]
+    assert [row["precip"] for row in rows] == pytest.approx(inches, abs=0.001)
+    assert (rows[0]["temp"], rows[0]["gust"], rows[0]["dir"]) == (32, 33.6, 180)
+    assert station.forecast("gfs", run, 7, 8, 40.1, -104.9, 1535, tmp_path) == rows[6:]
+
+
+def test_a_gust_is_never_below_the_wind(tmp_path, write_grib):
+    write_grib(tmp_path / "hrrr_pointterrain_20261223_12z_f001.grib2", {"orog": field(0, 0)},
+               LATS, LONS)  # fmt: skip
+    fields = {"2t": field(280, 280), "10u": field(0, 0), "10v": field(10, 10),
+              "gust": field(8, 8), "tp": field(0, 0)}  # fmt: skip
+    write_grib(tmp_path / "hrrr_point_20261223_12z_f001.grib2", fields, LATS, LONS)
+    (row,) = station.forecast("hrrr", NOW - timedelta(hours=1), 1, 1, 40, -105, None, tmp_path)
+    assert row["gust"] == row["wind"] == 22.4
+
+
+def test_a_point_far_off_in_height_is_not_used(tmp_path, write_grib):
+    path = tmp_path / "terrain.grib2"
+    heights = field(2500, 1825)
+    heights[1, 3] = 1507
+    write_grib(path, {"orog": heights}, LATS, LONS)
+
+    def point(height):
+        return divmod(station.grid_point(path, 40.1, -104.9, height)[1], len(LONS))
+
+    assert point(1535) == (1, 3)
+    assert point(1800) == (1, 2)
+    assert point(None) == (1, 2)
 
 
 def test_series_covers_two_days_ahead(tmp_path, requests_mock, monkeypatch):
-    requests_mock.get(station.INFO_URL, json=[{"lat": 40.2, "lon": -105.2, "site": "Longmont"}])
+    requests_mock.get(station.INFO_URL, json=[{"lat": 40.2, "lon": -105.2, "elev": 1535, "site": "Longmont"}])
     requests_mock.get(station.METAR_URL, status_code=204)
     asked = []
 

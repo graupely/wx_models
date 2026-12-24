@@ -20,6 +20,8 @@ PAST_HOURS, AHEAD_HOURS = 24, 48
 MPH_PER_KNOT = 1.15078
 MPH_PER_MS = 2.23694
 # HRRR winds follow its Lambert grid, which is turned from true north away from 97.5 W.
+# Ground this many meters off changes the temperature by about 1 F, and more near mountains.
+MAX_HEIGHT_GAP = 100
 HRRR_CENTER, HRRR_TURN = -97.5, math.sin(math.radians(38.5))
 
 _HOURLY_PRECIP = re.compile(r" P(\d{4})\b")
@@ -73,27 +75,61 @@ def observations(station: str) -> list[dict]:
     return sorted(rows, key=lambda row: row["time"])
 
 
-def values_at(path: Path, lat: float, lon: float, places: dict[str, int]) -> dict[str, float]:
-    """Return each field in a GRIB file at the grid point nearest to a place.
+def grid_point(path: Path, lat: float, lon: float, height: float | None) -> tuple[str, int]:
+    """Return a grid's identity and the number of its point that stands for a place best.
 
-    Finding the point is slow, so *places* remembers its number in each grid.
+    That is the nearest one, unless its ground is much higher or lower than the place's. Then
+    it is the one of the 4 around the place that is closest in height.
     """
-    values = {}
     with open(path, "rb") as file:
-        while (message := eccodes.codes_grib_new_from_file(file)) is not None:
-            grid = eccodes.codes_get(message, "md5GridSection")
-            if grid not in places:
-                places[grid] = eccodes.codes_grib_find_nearest(message, lat, lon)[0].index
-            name = eccodes.codes_get(message, "shortName")
-            values[name] = eccodes.codes_get_double_element(message, "values", places[grid])
-            eccodes.codes_release(message)
+        message = eccodes.codes_grib_new_from_file(file)
+        around = eccodes.codes_grib_find_nearest(message, lat, lon, npoints=4)
+        grid = eccodes.codes_get(message, "md5GridSection")
+        eccodes.codes_release(message)
+    best = min(around, key=lambda point: point.distance)
+    if height is not None and abs(best.value - height) > MAX_HEIGHT_GAP:
+        best = min(around, key=lambda point: abs(point.value - height))
+    return grid, best.index
+
+
+def values_at(paths: list[Path], places: dict[str, int]) -> dict[str, float]:
+    """Return each field in some GRIB files at the point that *places* gives for its grid."""
+    values = {}
+    for path in paths:
+        with open(path, "rb") as file:
+            while (message := eccodes.codes_grib_new_from_file(file)) is not None:
+                point = places[eccodes.codes_get(message, "md5GridSection")]
+                name = eccodes.codes_get(message, "shortName")
+                values[name] = eccodes.codes_get_double_element(message, "values", point)
+                eccodes.codes_release(message)
     return values
 
 
+def _run_total(values: dict[str, float], fxx: int, blocks: dict[int, float]) -> float:
+    """Return the precipitation since the start of a run, in mm.
+
+    GFS gives average rates over blocks of up to 6 hours. *blocks* keeps the total at the end
+    of each full one.
+    """
+    if "tp" in values:
+        return values["tp"]
+    first, last = models.rate_blocks(fxx)[-1]
+    total = blocks.get(first, 0) + values["prate"] * (last - first) * 3600
+    blocks[last] = total
+    return total
+
+
 def forecast(
-    model: str, run: datetime, first: int, last: int, lat: float, lon: float, data: Path
+    model: str,
+    run: datetime,
+    first: int,
+    last: int,
+    lat: float,
+    lon: float,
+    height: float | None,
+    data: Path,
 ) -> list[dict]:
-    """Return a run's forecasts from *first* to *last* hours at the point nearest to a place."""
+    """Return a run's forecasts from *first* to *last* hours at the point that fits a place."""
     lengths = [
         fxx
         # Totals count from the start of the run, so each hour needs the one before it.
@@ -107,20 +143,24 @@ def forecast(
                 lengths,
             )
         )
-    rows, before, places = [], 0, {}
-    for fxx, path in zip(lengths, paths):
-        values = values_at(path, lat, lon, places)
+    terrain = models.download_terrain(model, run, data)
+    places = dict(grid_point(path, lat, lon, height) for path in terrain)
+    rows, before, blocks = [], 0, {}
+    for fxx, files in zip(lengths, paths):
+        values = values_at(files, places)
         u, v = values["10u"], values["10v"]
         toward = math.degrees(math.atan2(u, v))
         if model == "hrrr":
             toward += HRRR_TURN * (lon - HRRR_CENTER)
-        total = values["tp"] / models.MM_PER_INCH
+        wind = math.hypot(u, v)
+        total = _run_total(values, fxx, blocks) / models.MM_PER_INCH
         rows.append(
             _row(
                 run + timedelta(hours=fxx),
                 values["2t"] - 273.15,
-                math.hypot(u, v) * MPH_PER_MS,
-                values["gust"] * MPH_PER_MS,
+                wind * MPH_PER_MS,
+                # The gust can be from another grid, or be too low in light wind.
+                max(values["gust"], wind) * MPH_PER_MS,
                 round(toward + 180) % 360,
                 max(0, total - before),
             )
@@ -150,7 +190,7 @@ def save_series(
     found = _get(INFO_URL, ids=station)
     if not found:
         raise ValueError(f"The Aviation Weather Center does not know the station {station}")
-    lat, lon = found[0]["lat"], found[0]["lon"]
+    lat, lon, height = found[0]["lat"], found[0]["lon"], found[0].get("elev")
     series = {"observed": observations(station)}
     for model, starts in runs.items():
         rows = series[model] = []
@@ -160,7 +200,7 @@ def save_series(
             if run != starts[-1]:
                 # The rest of a run that another completes may not be there yet.
                 last = min(last, models.MODELS[model].max_fxx)
-            rows += forecast(model, run, first, last, lat, lon, data)
+            rows += forecast(model, run, first, last, lat, lon, height, data)
     content = {
         "station": station,
         "name": found[0]["site"],

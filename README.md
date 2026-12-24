@@ -97,8 +97,10 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   model runs use UTC. Forecast maps are for 6 AM to 9 PM Mountain, every 3 hours.
 - **Forecast maps** use the newest run that both models have finished, so their totals start
   together. HRRR reaches 48 hours.
-- **The airport chart** shows the last day of reports and 2 days of forecasts, at the nearest
-  grid point. A gauge without a heater can miss snow until it melts.
+- **The airport chart** shows the last day of reports and 2 days of forecasts, at the nearest grid
+  point. If the model's ground there is more than 100 m off, it uses the one of the 4 points around
+  the airport that is closest in height. GFS values are from its 13 km file, except gusts, which
+  only the 0.25 degree file has. A gauge without a heater can miss snow until it melts.
 - **Station markers** are thinned out where stations with the same type crowd together. The
   scores use every station.
 - **Fronts, highs and lows** are analyzed by NOAA's Weather Prediction Center (WPC) every
