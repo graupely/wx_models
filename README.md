@@ -101,8 +101,8 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   point. If the model's ground there is more than 100 m off, it uses the one of the 4 points around
   the airport that is closest in height. GFS values are from its 13 km file, except gusts, which
   only the 0.25 degree file has. A gauge without a heater can miss snow until it melts.
-- **Profiles at stations** are 6-hour forecasts for 00, 06, 12 and 18 UTC, shown on the Analysis
-  type map. They are for stations that reported a type HRRR or GFS did not have, for those between
+- **Profiles at stations** are 6-hour forecasts, shown on the Analysis type map every 3 hours. GFS
+  has none for 03, 09, 15 and 21 UTC, so its 9-hour forecast is used and labelled. They are for stations that reported a type HRRR or GFS did not have, for those between
   -3 and 3 °C where both were right, and for the airport. Dry stations where a model had
   precipitation have none. They use the same grid points as the scores. For the airport, the point is
   picked by height as for its chart, but GFS profiles are from the 0.25 degree file, so that point is

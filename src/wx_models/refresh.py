@@ -154,7 +154,6 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     shown = output / scores.MAPS_FILE
     done.append(scores.update(times, PAST_LENGTHS, data, shown, for_maps=True))
     done.append(refresh_chart(data, output, airport, now))
-    times = {valid for _, _, valid, _, _ in past if valid.hour % 6 == 0}
     done += [_try(partial(_make_profiles, valid, data, output, airport)) for valid in times]
 
     _remove_old(output, [*past, *ahead])
@@ -170,8 +169,8 @@ def _make_profiles(valid: datetime, data: Path, output: Path, airport: str) -> N
     if profiles.finished(profiles.path_for(output, valid), valid):
         return
     asos.download(valid, data)
-    for model in models.MODELS:
-        models.download_ptype(model, valid, profiles.FXX, data)
+    for model, fxx in profiles.lengths(valid).items():
+        models.download_ptype(model, valid, fxx, data)
     if valid.hour in balloons.LAUNCH_HOURS:
         _try(partial(balloons.download, valid, data))
     chart = output / f"series_{airport}.json"

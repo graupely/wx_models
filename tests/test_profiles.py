@@ -147,6 +147,11 @@ def test_stations_are_misses_near_freezing_and_the_airport(made):
     assert made["KLMO"]["type"] is None and made["KLMO"]["temp"] is None
 
 
+def test_gfs_has_a_longer_forecast_between_its_runs():
+    assert profiles.lengths(VALID) == {"hrrr": 6, "gfs": 6}
+    assert profiles.lengths(VALID.replace(hour=15)) == {"hrrr": 6, "gfs": 9}
+
+
 def test_stations_have_their_names(made):
     names = {station: row["name"] for station, row in made.items()}
     assert names == {"KMIS": "Miss, KS", "KNEA": None, "KLMO": None, "AAA": "A", "BBB": "B"}

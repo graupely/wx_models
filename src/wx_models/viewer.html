@@ -148,7 +148,8 @@ img { display: block; width: 100%; height: auto; background: #fff }
     is left out where the ground is above 850 mb, which is most of Colorado.</p>
     <p id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
     Of highs or lows close together, only the strongest is shown. Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</p>
-    <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6-hour forecast. They are where a
+    <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6-hour forecast. For every other
+    time GFS has none, so its 9-hour forecast is used. Rings are where a
     station reported a type and HRRR or GFS had another one or none, where both were right between -3 and 3°C, and the
     airport. Squares are where weather balloons are launched, for 00 and 12 UTC, with what the balloon measured drawn
     under the forecasts. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
@@ -504,7 +505,7 @@ function show() {
   }
 }
 
-// Profiles are for 6-hour forecasts, every 6 hours. Each time has a file, loaded when it is needed.
+// Profiles go with the 6-hour maps. Each time has a file, loaded when it is needed.
 const hasProfiles = (valid, fxx) => state.view === "past" && state.product === "ptype" && +fxx === 6 && valid in profileFiles;
 const profiles = new Map();
 let station;
@@ -515,8 +516,11 @@ function getProfiles(valid) {
       if (!r.ok) throw new Error(r.status);
       return r.json();
     }).then(found => {
-      // Profiles from before cloud ice was added stay until they are made again.
-      for (const s of found.stations) for (const key of scored) s[key].ice ??= s[key].height.map(() => null);
+      for (const s of found.stations) for (const key of scored) {
+        // Profiles from before cloud ice was added stay until they are made again.
+        s[key].ice ??= s[key].height.map(() => null);
+        s[key].hours = found.hours?.[key] ?? 6;  // older files are all for 6 hours
+      }
       profiles.set(valid, found);
     }, () => {
       profiles.set(valid, { note: "The profiles did not load. Check your connection, then pick another time and come back." });
@@ -574,7 +578,7 @@ function offerProfiles(valid) {
     scrollTo(0, 0);
   });
   box.id = "profile";
-  box.append(make("h2", "Profiles at stations"), make("p", "These are for 6-hour forecasts, every 6 hours."), button);
+  box.append(make("h2", "Profiles at stations"), make("p", "These go with the 6-hour forecast maps."), button);
   return [box];
 }
 
@@ -649,7 +653,7 @@ function fillProfile({ list = [] }) {
     const verdict = s.type == null ? "" : model.type === s.type ? " (right)" : " (wrong)";
     charts.className = "charts";
     level.className = "level";
-    part.append(make("h3", `${names.source[key]}: ${typeNames[model.type]}${verdict}`),
+    part.append(make("h3", `${names.source[key]}, ${model.hours}-hour forecast: ${typeNames[model.type]}${verdict}`),
       make("p", `Its ground is at ${model.ground.toLocaleString("en-US")} m.`), charts, level);
     charts.append(
       sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet", "dew"], cold, warm, step, "°C", s.temp, balloon),
@@ -705,7 +709,7 @@ function fillProfile({ list = [] }) {
   numbers.className = "numbers";
   holder.append(table);
   numbers.append(make("summary", "Show the numbers"), holder);
-  el("profile").append(make("p", `Heights are above the ${balloon ? "ground of each model or launch site" : "model's ground"}.${s.temp == null ? "" : " The large red dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} ${balloon ? "The thin lines are" : "These are"} the models' own 6-hour forecasts, not measurements of the air. ${balloon ? "Balloons don't measure rain, snow, graupel or clouds. Model levels" : "Levels"} are about 200 to 300 m apart${zoomed ? ", shown by the small dots" : ""}, so a shallow cold layer can be missing.`), numbers);
+  el("profile").append(make("p", `Heights are above the ${balloon ? "ground of each model or launch site" : "model's ground"}.${s.temp == null ? "" : " The large red dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} ${balloon ? "The thin lines are" : "These are"} the models' own forecasts, not measurements of the air. ${balloon ? "Balloons don't measure rain, snow, graupel or clouds. Model levels" : "Levels"} are about 200 to 300 m apart${zoomed ? ", shown by the small dots" : ""}, so a shallow cold layer can be missing.`), numbers);
 }
 const tall = () => top < full ? 340 : 230;
 const levelY = height => 8 + (1 - height / top) * tall(), levelAt = y => (1 - (y - 8) / tall()) * top;
