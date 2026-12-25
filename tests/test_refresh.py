@@ -73,7 +73,7 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.scores, "update", lambda *args, **options: True)
     monkeypatch.setattr(module.profiles, "make", lambda valid, fxx, data, output, *args: module.save(
         module.profiles.path_for(output, valid, fxx),
-        f'{{"version":{module.profiles.VERSION},"balloons":62}}'.encode()))  # fmt: skip
+        f'{{"version":{module.profiles.VERSION},"stations":[]}}'.encode()))  # fmt: skip
     monkeypatch.setattr(module.balloons, "download", lambda *args: None)
     plotted = []
 
@@ -132,6 +132,22 @@ def test_profiles_are_made_once_for_every_past_time(tmp_path, no_downloads, monk
     times = NOW.replace(hour=21), NOW.replace(day=24, hour=0)
     assert made == [(valid, fxx) for valid in times for fxx in (6, 12)]
     assert not (output / "profiles_20261222_18_f6.json").exists()
+
+
+def test_a_failed_name_lookup_is_tried_again(tmp_path, no_downloads, monkeypatch, capsys):
+    tried = []
+
+    def fail(path):
+        tried.append(path)
+        raise OSError("no names")
+
+    monkeypatch.setattr(module.profiles, "add_names", fail)
+    assert not module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
+    assert "Skipped: no names" in capsys.readouterr().err
+    assert len(set(tried)) == 18
+    monkeypatch.setattr(module.profiles, "add_names", tried.append)
+    assert module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
+    assert len(tried) == 36
 
 
 def test_forecast_maps_are_only_made_again_for_a_new_run(tmp_path, no_downloads, monkeypatch):

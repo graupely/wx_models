@@ -136,6 +136,7 @@ def made(tmp_path, monkeypatch):
     monkeypatch.setattr(profiles, "names", lambda ids: {"KMIS": "Miss, KS"})
     monkeypatch.setattr(profiles.balloons, "read", lambda *args: {"1": sounding, "2": sounding})
     path = profiles.make(VALID, 6, tmp_path, tmp_path, "KLMO", (40.9, -105.0, 1000))
+    profiles.add_names(path)
     return {row["id"]: row for row in json.loads(path.read_text())["stations"]}
 
 
@@ -177,24 +178,51 @@ def test_soundings_are_shown_at_their_site_and_near_the_airport(made):
     assert "balloon" not in made["KMIS"]
 
 
-def test_profiles_are_only_finished_with_their_balloons(tmp_path):
+def test_profiles_are_made_again_when_soundings_change(tmp_path, monkeypatch):
     path = tmp_path / "profiles.json"
-    assert not profiles.finished(path, VALID, tmp_path)
-    path.write_text('{"balloons":62}')  # from before there were versions
-    assert not profiles.finished(path, VALID, tmp_path)
-    path.write_text(f'{{"version":{profiles.VERSION},"balloons":0}}')
-    assert not profiles.finished(path, VALID, tmp_path)
-    assert profiles.finished(path, VALID.replace(hour=6), tmp_path)
-    path.write_text(f'{{"version":{profiles.VERSION},"balloons":62}}')
-    assert profiles.finished(path, VALID, tmp_path)
-
-
-def test_profiles_are_made_again_for_a_late_extra_launch(tmp_path, monkeypatch):
-    path = tmp_path / "profiles.json"
-    path.write_text(f'{{"version":{profiles.VERSION},"balloons":1}}')
-    found = pd.DataFrame({"pressure": [900, 850], "temp": [2.0, -1], "dew": [1.0, -3]})
-    launches = dict.fromkeys(balloons.sites().index[:2], found)
+    launches = {}
     monkeypatch.setattr(profiles.balloons, "read", lambda *args: launches)
-    assert not profiles.finished(path, VALID.replace(hour=18), tmp_path)
-    launches.popitem()
-    assert profiles.finished(path, VALID.replace(hour=18), tmp_path)
+
+    def finished():
+        return profiles.finished(path, VALID, tmp_path)
+
+    def write(version=profiles.VERSION):
+        soundings = profiles._fingerprint(profiles._launches(VALID, tmp_path))
+        path.write_text(json.dumps({"version": version, "soundings": soundings}))
+
+    assert not finished()
+    write(version=1)
+    assert not finished()
+    write()
+    assert finished()
+    first, second = balloons.sites().index[:2]
+    launches[first] = pd.DataFrame({"pressure": [900, 850], "temp": [2.0, -1], "dew": [1.0, -3]})
+    assert not finished()
+    write()
+    assert finished()
+    launches[second] = launches[first]  # a late one
+    assert not finished()
+    write()
+    launches[first] = launches[first].assign(temp=[3.0, -1])  # a correction
+    assert not finished()
+    launches.clear()  # if they can't be had now, those in the profiles stay
+    assert finished()
+
+
+def test_names_are_looked_up_until_that_works(tmp_path, monkeypatch):
+    path = tmp_path / "profiles.json"
+    rows = [{"id": "KDEN", "name": None}, {"id": "KXIF", "name": None}, {"id": "AAA", "name": "A"}]
+    path.write_text(json.dumps({"named": False, "stations": rows}))
+
+    def fail(ids):
+        raise OSError("busy")
+
+    monkeypatch.setattr(profiles, "names", fail)
+    with pytest.raises(OSError, match="busy"):
+        profiles.add_names(path)
+    asked = []
+    monkeypatch.setattr(profiles, "names", lambda ids: asked.append(ids) or {"KDEN": "Denver"})
+    profiles.add_names(path)
+    profiles.add_names(path)
+    assert asked == [["KDEN", "KXIF"]]
+    assert [row["name"] for row in json.loads(path.read_text())["stations"]] == ["Denver", None, "A"]

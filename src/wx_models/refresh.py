@@ -184,14 +184,9 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
 
 
 def _make_profiles(valid: datetime, data: Path, output: Path, airport: str) -> bool:
-    """Make the profiles of one time that are missing or lack balloons, for each length."""
-
-    def missing() -> list[int]:
-        paths = {fxx: profiles.path_for(output, valid, fxx) for fxx in profiles.LENGTHS}
-        return [fxx for fxx, path in paths.items() if not profiles.finished(path, valid, data)]
-
-    if valid.hour not in balloons.LAUNCH_HOURS or missing():
-        _try(partial(balloons.download, valid, data))
+    """Make the profiles of one time that are missing or lack a sounding, for each length."""
+    _try(partial(balloons.download, valid, data))
+    paths = {fxx: profiles.path_for(output, valid, fxx) for fxx in profiles.LENGTHS}
     chart = output / f"series_{airport}.json"
 
     def make(fxx: int) -> None:
@@ -201,7 +196,10 @@ def _make_profiles(valid: datetime, data: Path, output: Path, airport: str) -> b
         place = json.loads(chart.read_text()).get("place") if chart.exists() else None
         profiles.make(valid, fxx, data, output, airport, place)
 
-    done = [_try(partial(make, fxx)) for fxx in missing()]
+    todo = [fxx for fxx, path in paths.items() if not profiles.finished(path, valid, data)]
+    done = [_try(partial(make, fxx)) for fxx in todo]
+    # A lookup that failed is tried again at the next refresh.
+    done += [_try(partial(profiles.add_names, path)) for path in paths.values() if path.exists()]
     return all(done)
 
 
