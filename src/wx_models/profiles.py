@@ -18,7 +18,7 @@ from wx_models.files import existing, save
 from wx_models.station import MAX_HEIGHT_GAP, names
 from wx_models.verify import GridMatcher
 
-FXX = 6  # forecast length in hours, or the next longer one that a model has
+LENGTHS = (6, 12)  # hours of forecast, or the next longer one that a model has
 NEAR_FREEZING = 3  # Celsius
 MAX_BALLOON_KM = 60  # how far a sounding can be from the airport that it is shown for
 WATER = {"cloud": "clwmr", "ice": "icmr", "rain": "rwmr", "snow": "snmr", "graupel": "grle"}
@@ -29,13 +29,13 @@ _TENTHS = re.compile(r" T([01])(\d{3})[01]\d{3}\b")
 _WHOLE = re.compile(r" (M?)(\d\d)/(?:M?\d\d)?(?= |$)")
 
 
-def path_for(output: Path, valid: datetime) -> Path:
-    return output / f"profiles_{valid:%Y%m%d_%H}.json"
+def path_for(output: Path, valid: datetime, fxx: int) -> Path:
+    return output / f"profiles_{valid:%Y%m%d_%H}_f{fxx}.json"
 
 
-def lengths(valid: datetime) -> dict[str, int]:
+def leads(valid: datetime, fxx: int) -> dict[str, int]:
     """Return the length of each model's forecast, the same as on its map."""
-    return {model: models.lead(model, valid, FXX) for model in models.MODELS}
+    return {model: models.lead(model, valid, fxx) for model in models.MODELS}
 
 
 def temperature_in_metar(metar: str) -> float | None:
@@ -232,12 +232,13 @@ def finished(path: Path, valid: datetime, data: Path) -> bool:
 
 def make(
     valid: datetime,
+    fxx: int,
     data: Path,
     output: Path,
     airport: str,
     place: tuple[float, float, float] | None,
 ) -> Path:
-    """Save the profiles for one valid time.
+    """Save the profiles for one valid time and forecast length.
 
     They are for stations where a model had the wrong type, for those near freezing where both
     were right, for the airport and for weather balloon launch sites. *place* is the airport's
@@ -255,8 +256,8 @@ def make(
         {c: np.array([c in (types or ()) for types in stations["types"]]) for c in CATEGORIES}
     )
     found = {}
-    for model, fxx in lengths(valid).items():
-        paths = models.download_profile(model, valid, fxx, data)
+    for model, hours in leads(valid, fxx).items():
+        paths = models.download_profile(model, valid, hours, data)
         lats, lons = _grid(paths[0])
         points, _ = GridMatcher(lats, lons).nearest(stations["lat"], stations["lon"])
         ground = _fields(paths[:1], np.arange(lats.size), only="orog")["orog", 0]
@@ -264,7 +265,7 @@ def make(
             points[np.flatnonzero(home)[0]] = _point_by_height(ground, lats, lons, place)
         for i, site in enumerate(launches.itertuples(), start=count):
             points[i] = _point_by_height(ground, lats, lons, (site.lat, site.lon, site.height))
-        flags = _fields([models.ptype_path(model, valid, fxx, data)], points)
+        flags = _fields([models.ptype_path(model, valid, hours, data)], points)
         types = dominant(
             {c: flags[models.PTYPE_FIELDS[c][1], 0] == 1 for c in CATEGORIES}
         )
@@ -305,9 +306,9 @@ def make(
     content = {
         "version": VERSION,
         "airport": airport,
-        "hours": lengths(valid),
+        "hours": leads(valid, fxx),
         "balloons": len(launches),
         "stations": rows,
     }
     text = json.dumps(content, separators=(",", ":"))
-    return save(path_for(output, valid), text.encode())
+    return save(path_for(output, valid, fxx), text.encode())

@@ -135,7 +135,7 @@ def made(tmp_path, monkeypatch):
     monkeypatch.setattr(profiles.balloons, "sites", lambda: sites)
     monkeypatch.setattr(profiles, "names", lambda ids: {"KMIS": "Miss, KS"})
     monkeypatch.setattr(profiles.balloons, "read", lambda *args: {"1": sounding, "2": sounding})
-    path = profiles.make(VALID, tmp_path, tmp_path, "KLMO", (40.9, -105.0, 1000))
+    path = profiles.make(VALID, 6, tmp_path, tmp_path, "KLMO", (40.9, -105.0, 1000))
     return {row["id"]: row for row in json.loads(path.read_text())["stations"]}
 
 
@@ -148,8 +148,8 @@ def test_stations_are_misses_near_freezing_and_the_airport(made):
 
 
 def test_gfs_has_a_longer_forecast_between_its_runs():
-    assert profiles.lengths(VALID) == {"hrrr": 6, "gfs": 6}
-    assert profiles.lengths(VALID.replace(hour=15)) == {"hrrr": 6, "gfs": 9}
+    assert profiles.leads(VALID, 6) == {"hrrr": 6, "gfs": 6}
+    assert profiles.leads(VALID.replace(hour=15), 12) == {"hrrr": 12, "gfs": 15}
 
 
 def test_stations_have_their_names(made):

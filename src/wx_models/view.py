@@ -51,7 +51,7 @@ def _write_page(
     page: Path,
     plots: list[dict],
     bundles: dict[str, str],
-    profiles: dict[str, str] | None = None,
+    profiles: dict[str, dict[str, str]] | None = None,
 ) -> Path:
     # The newest, in case another airport was charted before.
     series = max(output.glob("series_*.json"), key=lambda path: path.stat().st_mtime, default=None)
@@ -163,5 +163,8 @@ def build_site(output: Path, site: Path) -> Path:
             path.unlink()
     for name, path in profiles.items():
         save(site / name, path.read_bytes())
-    by_time = {name.removeprefix("profiles_").removesuffix(".json"): name for name in profiles}
+    by_time = {}
+    for name in profiles:
+        valid, _, fxx = Path(name).stem.removeprefix("profiles_").partition("_f")
+        by_time.setdefault(valid, {})[fxx] = name
     return _write_page(output, site / "index.html", plots, bundles, by_time)

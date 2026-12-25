@@ -154,10 +154,11 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     shown = output / scores.MAPS_FILE
     done.append(scores.update(times, PAST_LENGTHS, data, shown, for_maps=True))
     done.append(refresh_chart(data, output, airport, now))
-    done += [_try(partial(_make_profiles, valid, data, output, airport)) for valid in times]
+    done += [_make_profiles(valid, data, output, airport) for valid in times]
 
     _remove_old(output, [*past, *ahead])
-    for path in set(output.glob("profiles_*.json")) - {profiles.path_for(output, v) for v in times}:
+    wanted = {profiles.path_for(output, v, fxx) for v in times for fxx in profiles.LENGTHS}
+    for path in set(output.glob("profiles_*.json")) - wanted:
         path.unlink()
     if run:
         content = {"made": int(now.timestamp()), "run": f"{run:%Y%m%d_%H}"}
@@ -165,18 +166,26 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     return all(done)
 
 
-def _make_profiles(valid: datetime, data: Path, output: Path, airport: str) -> None:
-    path = profiles.path_for(output, valid)
-    if valid.hour not in balloons.LAUNCH_HOURS or not profiles.finished(path, valid, data):
+def _make_profiles(valid: datetime, data: Path, output: Path, airport: str) -> bool:
+    """Make the profiles of one time that are missing or lack balloons, for each length."""
+
+    def missing() -> list[int]:
+        paths = {fxx: profiles.path_for(output, valid, fxx) for fxx in profiles.LENGTHS}
+        return [fxx for fxx, path in paths.items() if not profiles.finished(path, valid, data)]
+
+    if valid.hour not in balloons.LAUNCH_HOURS or missing():
         _try(partial(balloons.download, valid, data))
-    if profiles.finished(path, valid, data):
-        return
-    asos.download(valid, data)
-    for model, fxx in profiles.lengths(valid).items():
-        models.download_ptype(model, valid, fxx, data)
     chart = output / f"series_{airport}.json"
-    place = json.loads(chart.read_text()).get("place") if chart.exists() else None
-    profiles.make(valid, data, output, airport, place)
+
+    def make(fxx: int) -> None:
+        asos.download(valid, data)
+        for model, hours in profiles.leads(valid, fxx).items():
+            models.download_ptype(model, valid, hours, data)
+        place = json.loads(chart.read_text()).get("place") if chart.exists() else None
+        profiles.make(valid, fxx, data, output, airport, place)
+
+    done = [_try(partial(make, fxx)) for fxx in missing()]
+    return all(done)
 
 
 def refresh_chart(data: Path, output: Path, airport: str, now: datetime | None = None) -> bool:

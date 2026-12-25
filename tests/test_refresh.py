@@ -61,8 +61,8 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.satellite, "download", lambda *args: None)
     monkeypatch.setattr(module.station, "save_series", lambda *args: None)
     monkeypatch.setattr(module.scores, "update", lambda *args, **options: True)
-    monkeypatch.setattr(module.profiles, "make", lambda valid, data, output, *args: module.save(
-        module.profiles.path_for(output, valid),
+    monkeypatch.setattr(module.profiles, "make", lambda valid, fxx, data, output, *args: module.save(
+        module.profiles.path_for(output, valid, fxx),
         f'{{"version":{module.profiles.VERSION},"balloons":62}}'.encode()))  # fmt: skip
     monkeypatch.setattr(module.balloons, "download", lambda *args: None)
     plotted = []
@@ -115,12 +115,13 @@ def test_profiles_are_made_once_for_every_past_time(tmp_path, no_downloads, monk
     module.refresh(tmp_path, output, "KLMO", NOW)
     names = [path.stem for path in sorted(output.glob("profiles_*"))]
     hours = ("22_18", "22_21", *(f"23_{hour:02d}" for hour in range(0, 19, 3)))
-    assert names == [f"profiles_202612{end}" for end in hours]
+    assert names == [f"profiles_202612{end}_f{fxx}" for end in hours for fxx in (12, 6)]
     made = []
-    monkeypatch.setattr(module.profiles, "make", lambda valid, *args: made.append(valid))
+    monkeypatch.setattr(module.profiles, "make", lambda valid, fxx, *args: made.append((valid, fxx)))
     module.refresh(tmp_path, output, "KLMO", NOW + timedelta(hours=6))
-    assert made == [NOW.replace(hour=21), NOW.replace(day=24, hour=0)]
-    assert not (output / "profiles_20261222_18.json").exists()
+    times = NOW.replace(hour=21), NOW.replace(day=24, hour=0)
+    assert made == [(valid, fxx) for valid in times for fxx in (6, 12)]
+    assert not (output / "profiles_20261222_18_f6.json").exists()
 
 
 def test_forecast_maps_are_only_made_again_for_a_new_run(tmp_path, no_downloads, monkeypatch):

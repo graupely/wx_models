@@ -101,8 +101,8 @@ def test_site_has_the_profiles_of_the_times_on_show(tmp_path):
     output.mkdir()
     site.mkdir()
     Image.new("RGB", (4, 4)).save(output / "ptype_hrrr_20261224_12z_f006.png")
-    (output / "profiles_20261224_12.json").write_text("{}")
-    (site / "profiles_20261223_12.json").write_text("{}")
+    (output / "profiles_20261224_12_f6.json").write_text("{}")
+    (site / "profiles_20261223_12_f6.json").write_text("{}")
     page = build_site(output, site).read_text()
-    assert 'profileFiles = {"20261224_12":"profiles_20261224_12.json"}' in page
-    assert [path.name for path in site.glob("profiles_*")] == ["profiles_20261224_12.json"]
+    assert 'profileFiles = {"20261224_12":{"6":"profiles_20261224_12_f6.json"}}' in page
+    assert [path.name for path in site.glob("profiles_*")] == ["profiles_20261224_12_f6.json"]

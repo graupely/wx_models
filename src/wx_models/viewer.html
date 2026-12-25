@@ -148,8 +148,8 @@ img { display: block; width: 100%; height: auto; background: #fff }
     is left out where the ground is above 850 mb, which is most of Colorado.</p>
     <p id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
     Of highs or lows close together, only the strongest is shown. Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</p>
-    <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6-hour forecast. For every other
-    time GFS has none, so its 9-hour forecast is used. Rings are where a
+    <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6 or 12-hour forecast. GFS starts
+    every 6 hours, so for every other time its forecast is 3 hours longer. Rings are where a
     station reported a type and HRRR or GFS had another one or none, where both were right between -3 and 3°C, and the
     airport. Squares are where weather balloons were launched, with what the balloon measured drawn under the
     forecasts. All sites launch for 00 and 12 UTC, and on some days a few launch extra ones at other times. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
@@ -485,7 +485,7 @@ function show() {
   el("key-stations").hidden = state.product !== "ptype" || state.view !== "past";
   const shown = inUse.filter(key => !hidden.has(key));
   const scrolled = new Map(shown.map(key => [key, el(`map-${key}`)?.scrollLeft ?? 0]));
-  const stations = drawn.has("profiles") && hasProfiles(valid, fxx) ? getProfiles(valid) : null;
+  const stations = drawn.has("profiles") && hasProfiles(valid, fxx) ? getProfiles(profileFiles[valid][fxx]) : null;
   el("maps").replaceChildren(...shown.map(key => {
     const found = find(key, valid, fxx);
     return found ? drawMap(key, found, stations?.list ?? [])
@@ -505,32 +505,29 @@ function show() {
   }
 }
 
-// Profiles go with the 6-hour maps. Each time has a file, loaded when it is needed.
-const hasProfiles = (valid, fxx) => state.view === "past" && state.product === "ptype" && +fxx === 6 && valid in profileFiles;
+// Profiles go with maps of some forecast lengths. Each has a file, loaded when it is needed.
+const hasProfiles = (valid, fxx) => state.view === "past" && state.product === "ptype" && fxx in (profileFiles[valid] ?? {});
 const profiles = new Map();
 let station;
-function getProfiles(valid) {
-  if (!profiles.has(valid)) {
-    profiles.set(valid, { note: "Loading the profiles." });
-    fetch(profileFiles[valid]).then(r => {
+function getProfiles(file) {
+  if (!profiles.has(file)) {
+    profiles.set(file, { note: "Loading the profiles." });
+    fetch(file).then(r => {
       if (!r.ok) throw new Error(r.status);
       return r.json();
     }).then(found => {
-      for (const s of found.stations) for (const key of scored) {
-        // Profiles from before cloud ice was added stay until they are made again.
-        s[key].ice ??= s[key].height.map(() => null);
-        s[key].hours = found.hours?.[key] ?? 6;  // older files are all for 6 hours
-      }
-      profiles.set(valid, found);
+      for (const s of found.stations) for (const key of scored) s[key].hours = found.hours[key];
+      profiles.set(file, found);
     }, () => {
-      profiles.set(valid, { note: "The profiles did not load. Check your connection, then pick another time and come back." });
+      profiles.set(file, { note: "The profiles did not load. Check your connection, then pick another time and come back." });
     }).then(() => {
-      if (el("valid").value === valid && hasProfiles(valid, el("fxx").value)) show();
-      // The next look at this time tries again.
-      if (profiles.get(valid).note) profiles.delete(valid);
+      const valid = el("valid").value, fxx = el("fxx").value;
+      if (hasProfiles(valid, fxx) && profileFiles[valid][fxx] === file) show();
+      // The next look at this map tries again.
+      if (profiles.get(file).note) profiles.delete(file);
     });
   }
-  const found = profiles.get(valid);
+  const found = profiles.get(file);
   return { ...found, list: (found.stations ?? []).filter(s => s.at[state.place]) };
 }
 const typeNames = ["no precipitation", "rain", "snow", "freezing rain", "ice pellets"];
@@ -563,22 +560,23 @@ function pickStation(id, scroll) {
   if (scroll) el("profile").scrollIntoView({ block: "start" });
 }
 
-// Most times and lengths have none, so say where they are.
+// Most lengths have none, so say where they are.
 function offerProfiles(valid) {
   const times = Object.keys(profileFiles).filter(v => choices().some(p => p.valid === v)).sort();
   if (state.view !== "past" || state.product !== "ptype" || !times.length || hasProfiles(valid, el("fxx").value)) return [];
   const box = make("section"), closest = times.reduce((a, b) => Math.abs(time(b) - time(valid)) <= Math.abs(time(a) - time(valid)) ? b : a);
-  const button = make("button", `Show profiles for ${dayHour(time(closest))}`);
+  const near = length => Math.abs(length - el("fxx").value), length = Object.keys(profileFiles[closest]).reduce((a, b) => near(b) < near(a) ? b : a);
+  const button = make("button", `Show the ${length}-hour profiles for ${dayHour(time(closest))}`);
   button.addEventListener("click", () => {
     drawn.add("profiles");
-    el("fxx").value = 6;
+    el("fxx").value = length;
     wanted = time(closest);
     listTimes();
     show();
     scrollTo(0, 0);
   });
   box.id = "profile";
-  box.append(make("h2", "Profiles at stations"), make("p", "These go with the 6-hour forecast maps."), button);
+  box.append(make("h2", "Profiles at stations"), make("p", "These go with the 6 and 12-hour forecast maps."), button);
   return [box];
 }
 
