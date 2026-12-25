@@ -198,12 +198,12 @@ def test_update_keeps_old_scores_and_tries_failures_again(tmp_path, monkeypatch,
     monkeypatch.setattr(scores, "regions", dict)
     monkeypatch.setattr(scores.mrms, "download_accum", lambda *args: None)
     monkeypatch.setattr(scores.models, "download_accum", lambda *args: None)
-    assert not scores.update([VALID], (6,), tmp_path, path)
+    assert not scores.update([(VALID, 6)], tmp_path, path)
     assert "Not scored: no reports" in capsys.readouterr().err
     assert len(scores.read(path)) == 3
 
     asked.clear()
-    scores.update([VALID], (6,), tmp_path, path)
+    scores.update([(VALID, 6)], tmp_path, path)
     assert asked == [("gfs", "types", 6)]
     assert len(scores.read(path)) == 3
 
@@ -224,5 +224,5 @@ def test_scores_of_maps_are_kept_as_long_as_the_maps(tmp_path, monkeypatch):
     path = tmp_path / scores.MAPS_FILE
     path.write_text("".join(json.dumps(record("hrrr", hours)) + "\n" for hours in (0, 24)))
     monkeypatch.setattr(scores, "cases", lambda *args: [])
-    scores.update([VALID], (6,), tmp_path, path, for_maps=True)
+    scores.update([(VALID, 6)], tmp_path, path, for_maps=True)
     assert scores.cards(path)["us"]["amounts"]["hrrr"].keys() == {"20261224_00"}

@@ -15,9 +15,11 @@ def test_past_pairs_cover_one_day():
     pairs = module.past_pairs(NOW)
     assert (NOW.replace(hour=18), 6) in pairs
     assert (NOW.replace(day=22, hour=18), 240) in pairs
-    # Every length has the same valid times.
+    # Every length has the same valid times, but those of GFS alone are further apart.
     times = {fxx: [valid for valid, length in pairs if length == fxx] for _, fxx in pairs}
-    assert set(map(tuple, times.values())) == {tuple(times[6])}
+    assert all(times[fxx] == times[6] for fxx in times if fxx <= 48)
+    main = [valid for valid in times[6] if valid.hour % 6 == 0]
+    assert len(main) == 5 and all(times[fxx] == main for fxx in times if fxx > 48)
     assert min(times[1]) == NOW.replace(day=22, hour=18)
 
 
@@ -35,11 +37,13 @@ def test_a_longer_forecast_stands_in_where_no_run_fits():
 
 def test_only_times_that_every_run_length_fits_are_scored(tmp_path, no_downloads, monkeypatch):
     scored = []
-    monkeypatch.setattr(module.scores, "update", lambda times, *args, for_maps=False: scored.append(times) or True)
+    monkeypatch.setattr(module.scores, "update", lambda pairs, *args, for_maps=False: scored.append(pairs) or True)
     module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW)
     combined, for_maps = scored
-    assert [valid.hour for valid in combined] == [18, 0, 6, 12, 18]
-    assert [valid.hour for valid in for_maps] == [18, 21, 0, 3, 6, 9, 12, 15, 18]
+    hours = [valid.hour for valid in dict.fromkeys(valid for valid, _ in combined)]
+    assert hours == [18, 0, 6, 12, 18]
+    assert len(combined) == 5 * len(module.PAST_LENGTHS)
+    assert for_maps == module.past_pairs(NOW - timedelta(hours=1, minutes=15))
 
 
 def test_ahead_pairs_use_one_run():

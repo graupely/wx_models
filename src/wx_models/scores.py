@@ -185,28 +185,30 @@ def read(path: Path) -> list[dict]:
 
 
 def update(
-    times: Iterable[datetime],
-    lengths: Iterable[int],
+    pairs: Iterable[tuple[datetime, int]],
     data: Path,
     path: Path,
     for_maps: bool = False,
 ) -> bool:
-    """Score every forecast for some times that was not scored yet, and add them to a file.
+    """Score forecasts that were not scored yet, by valid time and length, and add them to a file.
 
     The maps' data must be there. What else is needed is downloaded. With *for_maps*, amounts
     are scored over all the hours of a forecast, and other times are removed from the file.
     """
+    lengths = {}
+    for valid, fxx in pairs:
+        lengths.setdefault(valid, []).append(fxx)
     records = read(path)
     if for_maps:
-        shown = {f"{valid:{TIME}}" for valid in times}
+        shown = {f"{valid:{TIME}}" for valid in lengths}
         records = [record for record in records if record["valid"] in shown]
     known = {_key(record) for record in records}
     jobs = []
-    for valid in times:
+    for valid, some in lengths.items():
         for model in models.MODELS:
             todo = [
                 (kind, fxx)
-                for kind, fxx in cases(model, valid, lengths, for_maps)
+                for kind, fxx in cases(model, valid, some, for_maps)
                 if (model, f"{valid:{TIME}}", kind, fxx) not in known
             ]
             if todo:

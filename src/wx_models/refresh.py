@@ -26,11 +26,19 @@ Map = tuple[str, str, datetime, int, str]
 
 
 def past_pairs(until: datetime) -> list[tuple[datetime, int]]:
-    """List valid times and forecast lengths for the day before *until*."""
+    """List valid times and forecast lengths for the day before *until*.
+
+    Lengths that only GFS has are for every 6 hours, as its runs are.
+    """
     hour = until.hour // PAST_STEP * PAST_STEP
     last = until.replace(hour=hour, minute=0, second=0, microsecond=0)
     times = [last - timedelta(hours=hours) for hours in range(24, -1, -PAST_STEP)]
-    return [(valid, fxx) for valid in times for fxx in PAST_LENGTHS]
+    return [
+        (valid, fxx)
+        for valid in times
+        for fxx in PAST_LENGTHS
+        if fxx <= HRRR_HOURS or valid.hour % 6 == 0
+    ]
 
 
 def ahead_pairs(run: datetime, now: datetime) -> list[tuple[datetime, int]]:
@@ -127,7 +135,8 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     until = now - timedelta(hours=1, minutes=15)
     newest = _newest_run(now)
     run = newest or _shown_run(output)  # without a new run, the maps of the last one are kept
-    past = maps_for(past_pairs(until), observed=True)
+    pairs = past_pairs(until)
+    past = maps_for(pairs, observed=True)
     ahead = maps_for(ahead_pairs(run, now), observed=False) if run else []
     todo = [item for item in past if not _finished(output, item, observed=True)]
     past_times = sorted({valid for _, _, valid, _, _ in todo})
@@ -157,12 +166,11 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
         futures = [pool.submit(_plot, item, data, output) for item in todo]
         done += [_try(future.result) for future in futures]
     # Every 6 hours, so that both models have a run for every length and no hour counts twice.
-    times = sorted({valid for _, _, valid, _, _ in past if valid.hour % 6 == 0})
-    done.append(scores.update(times, PAST_LENGTHS, data, output / scores.FILE))
-    times = sorted({valid for _, _, valid, _, _ in past})
-    shown = output / scores.MAPS_FILE
-    done.append(scores.update(times, PAST_LENGTHS, data, shown, for_maps=True))
+    main = [(valid, fxx) for valid, fxx in pairs if valid.hour % 6 == 0]
+    done.append(scores.update(main, data, output / scores.FILE))
+    done.append(scores.update(pairs, data, output / scores.MAPS_FILE, for_maps=True))
     done.append(refresh_chart(data, output, airport, now))
+    times = sorted({valid for valid, _ in pairs})
     done += [_make_profiles(valid, data, output, airport) for valid in times]
 
     _remove_old(output, [*past, *ahead])

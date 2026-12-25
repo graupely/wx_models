@@ -15,8 +15,8 @@ wx-models plot --valid 2026-12-22T12 2026-12-22T18 --fxx 6 12 24 48       # save
 wx-models view                                                            # opens a browser
 ```
 
-To keep a page up to date, run this a few times a day. It maps the last day, every 3 hours,
-beside what was observed and the next 5 days from the latest runs, for the U.S. and Colorado, and
+To keep a page up to date, run this a few times a day. It maps the last day, every 3 hours
+(6 for forecasts past 48 hours), beside what was observed and the next 5 days from the latest runs, for the U.S. and Colorado, and
 charts one airport. Maps that are already finished are kept, and old ones are removed.
 
 ```bash
