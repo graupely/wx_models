@@ -22,6 +22,9 @@ FILE = "scores.jsonl"
 # Scores of the maps on the page, over all the hours that each shows. Kept as long as the maps.
 MAPS_FILE = "map_scores.jsonl"
 TIME = "%Y%m%d_%H"
+# Of how scores are made. Raise it when a change makes new ones differ from old ones, as only
+# those of this version are added up. Records from before it was saved are version 1.
+VERSION = 1
 SUMMARY_DAYS = 30
 # A score needs this many boxes or station reports, and its 95% range this many days with some.
 LEAST_CASES = 20
@@ -137,6 +140,11 @@ def cases(
     ]
 
 
+def _current(records: list[dict]) -> list[dict]:
+    """Return the records that were made the way that scores are made now."""
+    return [record for record in records if record.get("version", 1) == VERSION]
+
+
 def _key(record: dict) -> tuple:
     return record["model"], record["valid"], record["kind"], record["fxx"]
 
@@ -175,13 +183,39 @@ def _score(
         except (OSError, RuntimeError, ValueError) as error:
             problems.append(f"{model} {kind} at {fxx} h for {valid:{TIME}}z: {error}")
             continue
-        key = {"model": model, "valid": f"{valid:{TIME}}", "kind": kind, "fxx": fxx}
+        key = {"version": VERSION, "model": model, "valid": f"{valid:{TIME}}"}
+        key |= {"kind": kind, "fxx": fxx}
         records += [{**key, "region": region, **values} for region, values in found.items()]
     return records, problems
 
 
 def read(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def gaps(records: list[dict]) -> dict[str, list[tuple]]:
+    """Return the latest times that lack scores for good, with the model, kind and length of each.
+
+    A score is missing if there are earlier and later ones like it. Those of the last day are
+    left out, as refreshes still try to make them.
+    """
+    if not records:
+        return {}
+    have = {}
+    for record in records:
+        model, valid, kind, fxx = _key(record)
+        have.setdefault((model, kind, fxx), set()).add(valid)
+    newest = datetime.strptime(max(record["valid"] for record in records), TIME)
+    found = {}
+    for case, valids in have.items():
+        first = datetime.strptime(min(valids), TIME)
+        valid = max(first, newest - timedelta(days=SUMMARY_DAYS))
+        last = min(datetime.strptime(max(valids), TIME), newest - timedelta(days=1))
+        while valid < last:
+            if f"{valid:{TIME}}" not in valids:
+                found.setdefault(f"{valid:{TIME}}", []).append(case)
+            valid += timedelta(hours=PERIOD_HOURS)
+    return dict(sorted(found.items()))
 
 
 def update(
@@ -201,8 +235,8 @@ def update(
     records = read(path)
     if for_maps:
         shown = {f"{valid:{TIME}}" for valid in lengths}
-        records = [record for record in records if record["valid"] in shown]
-    known = {_key(record) for record in records}
+        records = [record for record in _current(records) if record["valid"] in shown]
+    known = {_key(record) for record in _current(records)}
     jobs = []
     for valid, some in lengths.items():
         for model in models.MODELS:
@@ -243,6 +277,9 @@ def update(
         save(path, "".join(f"{json.dumps(record)}\n" for record in records).encode())
     for problem in problems:
         print(f"Not scored: {problem}", file=sys.stderr)
+    if not for_maps:
+        for valid, missing in gaps(_current(records)).items():
+            print(f"Gap in the scores: {valid}z lacks {len(missing)}", file=sys.stderr)
     return not problems
 
 
@@ -342,7 +379,7 @@ def _values(record: dict, names: Iterable[str]) -> list[float | None]:
 def cards(path: Path) -> dict:
     """Return the scores of each map, by region, kind, model, valid time and length."""
     found = {}
-    for record in read(path):
+    for record in _current(read(path)):
         keys = [record[name] for name in ("region", "kind", "model", "valid")]
         if record["kind"] == "amounts":
             values = _values(record, ("total", "placement"))
@@ -387,7 +424,7 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
     At lengths that both models have, only times with scores for both count, so that
     neither gets easier weather. *better* says that a model beats the other one there.
     """
-    records = read(path)
+    records = _current(read(path))
     if not records:
         return None
     last = datetime.strptime(max(record["valid"] for record in records), TIME)
@@ -429,6 +466,7 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
         "last": valids[-1],
         "times": len(valids),
         "days": len({_day(record) for record in records}),
+        "gaps": list(gaps(records)),
         "least": {"cases": LEAST_CASES, "days": LEAST_DAYS},
         "thresholds": THRESHOLDS,
         "each": _each(records),

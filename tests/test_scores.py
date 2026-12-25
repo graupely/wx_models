@@ -226,3 +226,41 @@ def test_scores_of_maps_are_kept_as_long_as_the_maps(tmp_path, monkeypatch):
     monkeypatch.setattr(scores, "cases", lambda *args: [])
     scores.update([(VALID, 6)], tmp_path, path, for_maps=True)
     assert scores.cards(path)["us"]["amounts"]["hrrr"].keys() == {"20261224_00"}
+
+
+def test_gaps_are_times_that_can_no_longer_be_scored(tmp_path, monkeypatch, capsys):
+    rows = [record("hrrr", hours) for hours in (0, 6, 24, 30, 48, 54)]  # 12 and 18 may still come
+    rows += [record("gfs", hours) for hours in (0, 24, 30, 36, 42, 48, 54)]
+    rows.append(record("gfs", 30, fxx=240))  # new since then, so not missing before
+    missing = {"20261222_06": [("hrrr", "amounts", 6)], "20261222_12": [("hrrr", "amounts", 6)]}
+    assert scores.gaps(rows) == missing
+    assert scores.gaps([]) == {}
+    assert min(scores.gaps([record("hrrr", 24 * 40), record("hrrr", 0)])) == "20261124_00"  # 30 days
+    assert summarize(tmp_path, rows)["gaps"] == list(missing)
+
+    monkeypatch.setattr(scores, "cases", lambda *args: [])
+    assert scores.update([(VALID, 6)], tmp_path, tmp_path / scores.FILE)  # no reason to fail
+    assert "Gap in the scores: 20261222_06z lacks 1\n" in capsys.readouterr().err
+
+
+def test_only_scores_made_the_same_way_are_added_up(tmp_path, monkeypatch):
+    rows = [record("hrrr", 0), {**record("hrrr", 6, amount=9), "version": 1}]
+    assert summarize(tmp_path, rows)["times"] == 2  # the first ones have no version
+    monkeypatch.setattr(scores, "VERSION", 2)
+    assert summarize(tmp_path, rows) is None
+    found = summarize(tmp_path, [*rows, {**record("hrrr", 0, amount=4), "version": 2}])
+    assert found["amounts"]["us"]["hrrr"][6]["times"] == 1
+    assert found["amounts"]["us"]["hrrr"][6]["total"][0]["value"] == 2
+
+
+def test_a_new_version_scores_again_and_keeps_the_old_ones(tmp_path, monkeypatch):
+    path = tmp_path / scores.FILE
+    path.write_text(json.dumps(record("hrrr", 0)) + "\n")
+    monkeypatch.setattr(scores, "cases", lambda model, *args: [("amounts", 6)] * (model == "hrrr"))
+    monkeypatch.setattr(scores, "regions", dict)
+    monkeypatch.setattr(scores.mrms, "download_accum", lambda *args: None)
+    monkeypatch.setattr(scores.models, "download_accum", lambda *args: None)
+    assert scores.update([(VALID, 6)], tmp_path, path)  # it is there
+    monkeypatch.setattr(scores, "VERSION", 2)
+    assert not scores.update([(VALID, 6)], tmp_path, path)  # there is no data to score it with
+    assert len(scores.read(path)) == 1
