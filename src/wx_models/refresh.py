@@ -34,9 +34,18 @@ def past_pairs(until: datetime) -> list[tuple[datetime, int]]:
 
 
 def ahead_pairs(run: datetime, now: datetime) -> list[tuple[datetime, int]]:
-    """List valid times and forecast lengths for the rest of a run."""
+    """List valid times and forecast lengths for the rest of a run.
+
+    After HRRR ends, only 6 AM, noon and 6 PM Mountain are left. Totals start with the run, so
+    they still have every hour.
+    """
     end = run + timedelta(hours=AHEAD_HOURS)
-    return [(valid, (valid - run) // timedelta(hours=1)) for valid in clock.map_times(now, end)]
+    pairs = [(valid, (valid - run) // timedelta(hours=1)) for valid in clock.map_times(now, end)]
+    return [
+        (valid, fxx)
+        for valid, fxx in pairs
+        if fxx <= HRRR_HOURS or valid.astimezone(clock.MOUNTAIN).hour % 6 == 0
+    ]
 
 
 def maps_for(pairs: Iterable[tuple[datetime, int]], observed: bool) -> list[Map]:

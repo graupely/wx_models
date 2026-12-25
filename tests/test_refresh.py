@@ -49,6 +49,12 @@ def test_ahead_pairs_use_one_run():
     assert pairs[-1][1] <= module.AHEAD_HOURS
 
 
+def test_forecast_maps_are_further_apart_after_hrrr_ends():
+    hours = {fxx: valid.hour for valid, fxx in module.ahead_pairs(RUN, NOW)}
+    assert {hour for fxx, hour in hours.items() if fxx <= 48} == {1, 4, 13, 16, 19, 22}
+    assert {hour for fxx, hour in hours.items() if fxx > 48} == {1, 13, 19}  # 6 PM, 6 AM, noon
+
+
 @pytest.fixture
 def no_downloads(monkeypatch):
     """Leave out everything but the bookkeeping."""

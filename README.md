@@ -94,7 +94,8 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   In a test with made-up scores of equal models, 6% were called different by mistake. When days are
   alike because a storm lasts, the ranges of single scores are too narrow, but that test holds up.
 - **Times** on the maps and the page are Mountain time. Data files, options and the names of
-  model runs use UTC. Forecast maps are for 6 AM to 9 PM Mountain, every 3 hours.
+  model runs use UTC. Forecast maps are for 6 AM to 9 PM Mountain, every 3 hours, and
+  every 6 hours to 6 PM once HRRR has ended.
 - **Forecast maps** use the newest run that both models have finished, so their totals start
   together. HRRR reaches 48 hours.
 - **The airport chart** shows the last day of reports and 2 days of forecasts, at the nearest grid
