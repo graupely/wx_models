@@ -802,7 +802,10 @@ const share = value => value == null ? "–" : value.toFixed(2);
 function drawScores() {
   const { days, least } = scores;
   const few = days < least.days ? ` That is too few to tell the models apart, so they say more about this weather. The 95% ranges appear once an amount or type has come up on ${least.days} days.` : "";
-  el("score-times").textContent = `These scores are from ${scores.times} times on ${days} days, ${dayHour(time(scores.first))} to ${dayHour(time(scores.last))}.${few}`;
+  const { gaps } = scores, first = gaps.length && dayHour(time(gaps[0]));
+  const missing = !gaps.length ? "" : gaps.length === 1 ? ` Scores are missing for ${first}.`
+    : ` Scores are missing for ${gaps.length} times from ${first} to ${dayHour(time(gaps.at(-1)))}.`;
+  el("score-times").textContent = `These scores are from ${scores.times} times on ${days} days, ${dayHour(time(scores.first))} to ${dayHour(time(scores.last))}.${few}${missing}`;
   const amounts = state.product === "accum";
   el("score-totals").hidden = !amounts;
   el("score-types").hidden = amounts;

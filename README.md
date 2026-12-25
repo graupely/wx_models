@@ -27,7 +27,8 @@ wx-models refresh --keep-days 1    # also deletes older downloads, which are sev
 
 Each refresh also scores the forecasts of the last day. The scores are added to
 `output/scores.jsonl`, which is never cleaned up, and the page's Scores tab adds up the last
-30 days. Keep that file if you move to another computer.
+30 days. Keep that file if you move to another computer. A time that could not be scored within
+a day stays missing, which the log and the Scores tab say.
 
 `site/` is meant for a web server: `python -m http.server -d site`, for example.
 
@@ -87,6 +88,8 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   shows, and as a chart on the Scores tab. The map scores are in `output/map_scores.jsonl`, which is
   cleaned up with the maps and never added to the others. The typical miss is the mean absolute
   difference from MRMS over boxes where either had 0.01 inches.
+- **Changes to the scoring** need a higher `VERSION` in `scores.py`. Each score is saved with it, and
+  only those of the current version are added up, so that old and new ones are not mixed.
 - **HRRR and GFS** are only compared over times for which both have a score.
 - **95% ranges of scores** come from drawing whole days at random 4,000 times, as places and hours in
   one storm are not independent. They need 10 days with the amount or type. To say that one model is
