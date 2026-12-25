@@ -18,7 +18,7 @@ from wx_models.files import existing, save
 
 LIST_URL = "https://api.weather.gov/products"
 HEADERS = {"User-Agent": "wx-models"}  # the service refuses requests without one
-LAUNCH_HOURS = (0, 12)  # UTC
+LAUNCH_HOURS = (0, 12)  # UTC, when every site launches. A few launch extra ones at other hours.
 TOP = 400  # mb
 MANDATORY = {"92": 925, "85": 850, "70": 700, "50": 500, "40": 400}
 WORKERS = 8
@@ -43,16 +43,19 @@ def _get(url: str, **options) -> dict:
 
 
 def download(valid: datetime, data: Path) -> Path:
-    """Save the coded reports of one launch time. The service keeps about 14 days of them."""
-    path = _path(data, valid)
-    if path.exists():
+    """Save the coded reports of one time. The service keeps about 14 days of them.
+
+    Extra launches can be reported late, so those are looked for again each time.
+    """
+    path, main = _path(data, valid), valid.hour in LAUNCH_HOURS
+    if main and path.exists():
         return path
     products = []
     for kind in ("MAN", "SGL"):  # mandatory and significant levels
         window = {
             "type": kind,
             "start": f"{valid - timedelta(minutes=75):%Y-%m-%dT%H:%M:%SZ}",
-            "end": f"{valid + timedelta(hours=3):%Y-%m-%dT%H:%M:%SZ}",
+            "end": f"{valid + timedelta(minutes=100):%Y-%m-%dT%H:%M:%SZ}",
             "limit": 500,
         }
         products += _get(LIST_URL, params=window)["@graph"]
@@ -61,7 +64,7 @@ def download(valid: datetime, data: Path) -> Path:
     with ThreadPoolExecutor(WORKERS) as pool:
         found = pool.map(lambda product: _get(f"{LIST_URL}/{product['id']}"), products)
         texts = [product["productText"] for product in found]
-    if not texts:
+    if main and not texts:
         raise ValueError(f"There are no balloon soundings for {valid:%Y-%m-%d %H} UTC")
     return save(path, json.dumps(texts).encode())
 

@@ -151,8 +151,8 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6-hour forecast. For every other
     time GFS has none, so its 9-hour forecast is used. Rings are where a
     station reported a type and HRRR or GFS had another one or none, where both were right between -3 and 3°C, and the
-    airport. Squares are where weather balloons are launched, for 00 and 12 UTC, with what the balloon measured drawn
-    under the forecasts. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
+    airport. Squares are where weather balloons were launched, with what the balloon measured drawn under the
+    forecasts. All sites launch for 00 and 12 UTC, and on some days a few launch extra ones at other times. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
     profile, or use the button under a map to enlarge it. There are none for dry stations where a model had precipitation.</p>
     <p id="key-length">GFS starts every 6 hours, and so do the HRRR runs that go past 18 hours. When no run has exactly the
     forecast length you pick, the map uses the next longer one: its last hours for a total, or the type at its end. The
@@ -642,7 +642,7 @@ function fillProfile({ list = [] }) {
   pair.className = "pair";
   el("profile").append(make("h3", titled(s)));
   if (reports) el("profile").append(make("p", reported));
-  if (balloon) el("profile").append(make("p", `Pale wide lines: temperature and dewpoint measured by ${balloon.km > 5 ? `${balloon.name}'s weather balloon, ${Math.round(balloon.km / 1.609)} miles away` : "a weather balloon"}, launched about an hour before this time.`));
+  if (balloon) el("profile").append(make("p", `Pale wide lines: temperature and dewpoint measured by ${balloon.km > 5 ? `${balloon.name}'s weather balloon, ${Math.round(balloon.km / 1.609)} miles away` : "a weather balloon"}, launched ${/_(00|12)$/.test(el("valid").value) ? "about an hour before" : "within 2 hours of"} this time.`));
   el("profile").append(pair);
   const readers = [];
   // Both are put on the page before drawing, as that sets how wide they are.

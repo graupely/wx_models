@@ -180,8 +180,6 @@ def _sounding(levels: pd.DataFrame) -> dict:
 def _launches(valid: datetime, data: Path) -> pd.DataFrame:
     """Return the launch sites with a sounding for this time. The sounding is in *balloon*."""
     sites = balloons.sites().copy()
-    if valid.hour not in balloons.LAUNCH_HOURS:
-        return sites[:0].assign(balloon=None)
     try:
         found = balloons.read(valid, data)
     except FileNotFoundError:  # the profiles are made without them, and again at the next refresh
@@ -217,14 +215,19 @@ def _balloon_for(
     return {"name": site["name"], "km": round(km.min()), "ground": int(site["height"]), **site["balloon"]}
 
 
-def finished(path: Path, valid: datetime) -> bool:
-    """Whether this version of the profiles was made, with balloons if there are launches at that hour."""
+def finished(path: Path, valid: datetime, data: Path) -> bool:
+    """Whether this version of the profiles was made, with the balloons there are.
+
+    There always are some at the main launch hours. At others there may be none.
+    """
     if not path.exists():
         return False
     content = json.loads(path.read_text())
     if content.get("version") != VERSION:
         return False
-    return valid.hour not in balloons.LAUNCH_HOURS or bool(content.get("balloons"))
+    if valid.hour in balloons.LAUNCH_HOURS:
+        return content["balloons"] > 0
+    return content["balloons"] >= len(_launches(valid, data))
 
 
 def make(

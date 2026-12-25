@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from wx_models import models, profiles
+from wx_models import balloons, models, profiles
 from wx_models.plot import places_on_map
 
 VALID = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
@@ -179,11 +179,22 @@ def test_soundings_are_shown_at_their_site_and_near_the_airport(made):
 
 def test_profiles_are_only_finished_with_their_balloons(tmp_path):
     path = tmp_path / "profiles.json"
-    assert not profiles.finished(path, VALID)
+    assert not profiles.finished(path, VALID, tmp_path)
     path.write_text('{"balloons":62}')  # from before there were versions
-    assert not profiles.finished(path, VALID)
+    assert not profiles.finished(path, VALID, tmp_path)
     path.write_text(f'{{"version":{profiles.VERSION},"balloons":0}}')
-    assert not profiles.finished(path, VALID)
-    assert profiles.finished(path, VALID.replace(hour=6))
+    assert not profiles.finished(path, VALID, tmp_path)
+    assert profiles.finished(path, VALID.replace(hour=6), tmp_path)
     path.write_text(f'{{"version":{profiles.VERSION},"balloons":62}}')
-    assert profiles.finished(path, VALID)
+    assert profiles.finished(path, VALID, tmp_path)
+
+
+def test_profiles_are_made_again_for_a_late_extra_launch(tmp_path, monkeypatch):
+    path = tmp_path / "profiles.json"
+    path.write_text(f'{{"version":{profiles.VERSION},"balloons":1}}')
+    found = pd.DataFrame({"pressure": [900, 850], "temp": [2.0, -1], "dew": [1.0, -3]})
+    launches = dict.fromkeys(balloons.sites().index[:2], found)
+    monkeypatch.setattr(profiles.balloons, "read", lambda *args: launches)
+    assert not profiles.finished(path, VALID.replace(hour=18), tmp_path)
+    launches.popitem()
+    assert profiles.finished(path, VALID.replace(hour=18), tmp_path)

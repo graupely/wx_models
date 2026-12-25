@@ -92,6 +92,19 @@ def test_no_soundings_are_not_saved(tmp_path, requests_mock):
     assert not list(tmp_path.iterdir())
 
 
+def test_extra_launches_are_looked_for_again(tmp_path, requests_mock):
+    requests_mock.get(balloons.LIST_URL, json={"@graph": []})
+    evening = VALID.replace(hour=18)
+    assert balloons.read(evening, balloons.download(evening, tmp_path).parent) == {}
+    listed = [{"id": name, "issuanceTime": "2026-12-24T18:00"} for name in "ab"]
+    requests_mock.get(balloons.LIST_URL, [{"json": {"@graph": listed}}, {"json": {"@graph": []}}])
+    for name, text in {"a": MANDATORY, "b": SIGNIFICANT}.items():
+        text = text.replace(" 7412", " 7418")
+        requests_mock.get(f"{balloons.LIST_URL}/{name}", json={"productText": text})
+    balloons.download(evening, tmp_path)
+    assert list(balloons.read(evening, tmp_path)) == ["72357"]
+
+
 def test_sites():
     sites = balloons.sites()
     assert sites.index.is_unique and sites["id"].is_unique

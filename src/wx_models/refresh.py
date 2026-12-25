@@ -166,13 +166,14 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
 
 
 def _make_profiles(valid: datetime, data: Path, output: Path, airport: str) -> None:
-    if profiles.finished(profiles.path_for(output, valid), valid):
+    path = profiles.path_for(output, valid)
+    if valid.hour not in balloons.LAUNCH_HOURS or not profiles.finished(path, valid, data):
+        _try(partial(balloons.download, valid, data))
+    if profiles.finished(path, valid, data):
         return
     asos.download(valid, data)
     for model, fxx in profiles.lengths(valid).items():
         models.download_ptype(model, valid, fxx, data)
-    if valid.hour in balloons.LAUNCH_HOURS:
-        _try(partial(balloons.download, valid, data))
     chart = output / f"series_{airport}.json"
     place = json.loads(chart.read_text()).get("place") if chart.exists() else None
     profiles.make(valid, data, output, airport, place)
