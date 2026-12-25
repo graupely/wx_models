@@ -115,7 +115,7 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   closest map. They are drawn with HRRR and GFS at the launch sites, and at the airport if a site within 60 km
   has one. The reports have the levels where temperature or humidity changes direction, about 30 below
   400 mb. Heights are worked out as for the models. At launch sites, model points are picked by height
-  as for the airport chart. If soundings are missing or an extra one comes in late, the profiles are
+  as for the airport chart. If soundings come in late or are corrected, the profiles are
   made again at the next refresh.
 - **Station markers** are thinned out where stations with the same type crowd together. The
   scores use every station.

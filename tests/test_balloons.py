@@ -29,7 +29,8 @@ SGLOUN
 
 
 def write(folder, *texts):
-    (folder / "balloons_20261224_12z.json").write_text(json.dumps(texts))
+    reports = {str(i): [f"2026-12-24T12:0{i}", text] for i, text in enumerate(texts)}
+    balloons._path(folder, VALID).write_text(json.dumps(reports))
 
 
 def test_read_joins_mandatory_and_significant_levels(tmp_path):
@@ -73,16 +74,37 @@ def test_other_reports_are_left_out(text, tmp_path):
     assert balloons.read(VALID, tmp_path) == {}
 
 
-def test_download_saves_corrections_last(tmp_path, requests_mock):
-    listed = [{"id": "b", "issuanceTime": "2026-12-24T12:01"}, {"id": "a", "issuanceTime": "2026-12-24T12:00"}]
+def serve(requests_mock, reports):
+    """Let the service have some reports, by their minute after the hour."""
+    listed = [{"id": f"r{minute}", "issuanceTime": f"2026-12-24T12:0{minute}"} for minute in reports]
     requests_mock.get(balloons.LIST_URL, [{"json": {"@graph": listed}}, {"json": {"@graph": []}}])
-    for name in "ab":
-        requests_mock.get(f"{balloons.LIST_URL}/{name}", json={"productText": name})
-    path = balloons.download(VALID, tmp_path)
-    assert json.loads(path.read_text()) == ["a", "b"]
-    count = requests_mock.call_count
+    for minute, text in reports.items():
+        requests_mock.get(f"{balloons.LIST_URL}/r{minute}", json={"productText": text})
+
+
+def test_the_last_correction_wins_in_any_order(tmp_path, requests_mock):
+    fixed = SIGNIFICANT.replace("00979 04141 11969", "00979 05041 11969")
+    serve(requests_mock, {1: fixed, 0: SIGNIFICANT})
     balloons.download(VALID, tmp_path)
-    assert requests_mock.call_count == count
+    assert balloons.read(VALID, tmp_path)["72357"]["temp"][0] == 5.0
+
+
+@pytest.mark.parametrize("hour", [12, 18])
+def test_late_reports_are_added_to_those_saved(hour, tmp_path, requests_mock):
+    valid = VALID.replace(hour=hour)
+    first = SIGNIFICANT.replace("74128", f"74{hour}8")
+    late = first.replace("72357", "72786")
+    serve(requests_mock, {0: first})
+    balloons.download(valid, tmp_path)
+    assert list(balloons.read(valid, tmp_path)) == ["72357"]
+    # The first is not listed any more, and is kept.
+    serve(requests_mock, {1: late})
+    balloons.download(valid, tmp_path)
+    assert list(balloons.read(valid, tmp_path)) == ["72357", "72786"]
+    count = requests_mock.call_count
+    serve(requests_mock, {1: late})
+    balloons.download(valid, tmp_path)
+    assert requests_mock.call_count == count + 2  # only the two lists
 
 
 def test_no_soundings_are_not_saved(tmp_path, requests_mock):
@@ -92,17 +114,11 @@ def test_no_soundings_are_not_saved(tmp_path, requests_mock):
     assert not list(tmp_path.iterdir())
 
 
-def test_extra_launches_are_looked_for_again(tmp_path, requests_mock):
+def test_a_time_without_extra_launches_is_fine(tmp_path, requests_mock):
     requests_mock.get(balloons.LIST_URL, json={"@graph": []})
     evening = VALID.replace(hour=18)
-    assert balloons.read(evening, balloons.download(evening, tmp_path).parent) == {}
-    listed = [{"id": name, "issuanceTime": "2026-12-24T18:00"} for name in "ab"]
-    requests_mock.get(balloons.LIST_URL, [{"json": {"@graph": listed}}, {"json": {"@graph": []}}])
-    for name, text in {"a": MANDATORY, "b": SIGNIFICANT}.items():
-        text = text.replace(" 7412", " 7418")
-        requests_mock.get(f"{balloons.LIST_URL}/{name}", json={"productText": text})
     balloons.download(evening, tmp_path)
-    assert list(balloons.read(evening, tmp_path)) == ["72357"]
+    assert balloons.read(evening, tmp_path) == {}
 
 
 def test_sites():

@@ -27,7 +27,7 @@ _HEAD = re.compile(r"\bTT(AA|BB) +(\d\d)(\d\d)\S +(\d{5})\b")
 
 
 def _path(data: Path, valid: datetime) -> Path:
-    return data / f"balloons_{valid:%Y%m%d_%H}z.json"
+    return data / f"balloons_{valid:%Y%m%d_%H}z_reports.json"
 
 
 @cache
@@ -45,11 +45,10 @@ def _get(url: str, **options) -> dict:
 def download(valid: datetime, data: Path) -> Path:
     """Save the coded reports of one time. The service keeps about 14 days of them.
 
-    Extra launches can be reported late, so those are looked for again each time.
+    Some come in late, so new ones are looked for each time. Those already saved are kept.
     """
-    path, main = _path(data, valid), valid.hour in LAUNCH_HOURS
-    if main and path.exists():
-        return path
+    path = _path(data, valid)
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     products = []
     for kind in ("MAN", "SGL"):  # mandatory and significant levels
         window = {
@@ -59,14 +58,14 @@ def download(valid: datetime, data: Path) -> Path:
             "limit": 500,
         }
         products += _get(LIST_URL, params=window)["@graph"]
-    # Oldest first, so that corrections come last.
-    products.sort(key=lambda product: product["issuanceTime"])
+    new = [product for product in products if product["id"] not in saved]
     with ThreadPoolExecutor(WORKERS) as pool:
-        found = pool.map(lambda product: _get(f"{LIST_URL}/{product['id']}"), products)
-        texts = [product["productText"] for product in found]
-    if main and not texts:
+        found = pool.map(lambda product: _get(f"{LIST_URL}/{product['id']}"), new)
+        for product, report in zip(new, found, strict=True):
+            saved[product["id"]] = [product["issuanceTime"], report["productText"]]
+    if valid.hour in LAUNCH_HOURS and not saved:
         raise ValueError(f"There are no balloon soundings for {valid:%Y-%m-%d %H} UTC")
-    return save(path, json.dumps(texts).encode())
+    return save(path, json.dumps(saved).encode())
 
 
 def _air(group: str) -> tuple[float, float] | None:
@@ -106,7 +105,9 @@ def _levels(part: str, groups: list[str]) -> Iterator[tuple[int, tuple[float, fl
 def read(valid: datetime, data: Path) -> dict[str, pd.DataFrame]:
     """Return pressure in mb, temperature and dewpoint in Celsius for each site's WMO number."""
     parts = {}
-    for text in json.loads(existing(_path(data, valid)).read_text(encoding="utf-8")):
+    saved = json.loads(existing(_path(data, valid)).read_text(encoding="utf-8"))
+    # Oldest first, so that corrections come last.
+    for _, text in sorted(saved.values(), key=lambda report: report[0]):
         head = _HEAD.search(text)
         if not head:
             continue

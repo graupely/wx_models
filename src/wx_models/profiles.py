@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterable
@@ -215,19 +216,33 @@ def _balloon_for(
     return {"name": site["name"], "km": round(km.min()), "ground": int(site["height"]), **site["balloon"]}
 
 
-def finished(path: Path, valid: datetime, data: Path) -> bool:
-    """Whether this version of the profiles was made, with the balloons there are.
+def _fingerprint(launches: pd.DataFrame) -> str:
+    """Return a text that changes when a sounding is added or corrected."""
+    soundings = dict(zip(launches["id"], launches["balloon"], strict=True))
+    return hashlib.sha256(json.dumps(soundings).encode()).hexdigest()[:16]
 
-    There always are some at the main launch hours. At others there may be none.
-    """
+
+def finished(path: Path, valid: datetime, data: Path) -> bool:
+    """Whether this version of the profiles was made, with the balloon soundings there are now."""
     if not path.exists():
         return False
     content = json.loads(path.read_text())
     if content.get("version") != VERSION:
         return False
-    if valid.hour in balloons.LAUNCH_HOURS:
-        return content["balloons"] > 0
-    return content["balloons"] >= len(_launches(valid, data))
+    launches = _launches(valid, data)
+    return launches.empty or content.get("soundings") == _fingerprint(launches)
+
+
+def add_names(path: Path) -> None:
+    """Add the stations' names to the profiles, unless that was done. Without, the page has codes."""
+    content = json.loads(path.read_text())
+    if content.get("named", True):  # older files do not say, and have them
+        return
+    found = names([row["id"] for row in content["stations"] if not row["name"]])
+    for row in content["stations"]:
+        row["name"] = row["name"] or found.get(row["id"])
+    content["named"] = True
+    save(path, json.dumps(content, separators=(",", ":")).encode())
 
 
 def make(
@@ -279,10 +294,6 @@ def make(
         region: places_on_map(region, stations["lat"], stations["lon"])
         for region in REGIONS
     }
-    try:
-        named = names(list(stations["station"][chosen & ~launched]))
-    except (OSError, ValueError):
-        named = {}  # the page falls back to the codes
     rows = []
     for i in np.flatnonzero(chosen):
         station = stations.iloc[i]
@@ -291,7 +302,7 @@ def make(
         rows.append(
             {
                 "id": station["station"],
-                "name": balloon["name"] if launched[i] else named.get(station["station"]),
+                "name": balloon["name"] if launched[i] else None,  # see add_names
                 "type": int(reported[i]) if known else None,
                 "temp": None if pd.isna(station["temp"]) else float(station["temp"]),
                 "miss": bool(wrong[i]),
@@ -307,7 +318,8 @@ def make(
         "version": VERSION,
         "airport": airport,
         "hours": leads(valid, fxx),
-        "balloons": len(launches),
+        "soundings": _fingerprint(launches),
+        "named": False,
         "stations": rows,
     }
     text = json.dumps(content, separators=(",", ":"))
