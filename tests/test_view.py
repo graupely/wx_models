@@ -42,9 +42,8 @@ def test_site_bundles_maps_by_time_and_leaves_extras_apart(tmp_path):
 
     text = build_site(output, site).read_text()
     assert {path.stem for path in site.glob("*.bin")} == {
-        "ptype_20260125_21_short",
-        "ptype_20260125_21_short_extras",
-        "ptype_20260125_21_analysis",
+        "ptype_20260125_21",
+        "ptype_20260125_21_extras",
         "accum_20260126_00_long",
     }
     assert f'"{long}.png":"accum_20260126_00_long"' in text

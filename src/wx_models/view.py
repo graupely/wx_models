@@ -53,8 +53,10 @@ def build_page(output: Path) -> Path:
 
 def _bundle_name(plot: dict) -> str:
     """Name the bundle for a map. Each holds about 1 MB, which a phone loads quickly."""
-    length = "analysis" if plot["fxx"] == 0 else "short" if plot["fxx"] <= 15 else "long"
-    return f"{plot['product']}_{plot['valid']}_{length}"
+    name = f"{plot['product']}_{plot['valid']}"
+    if plot["product"] == "ptype":
+        return name
+    return f"{name}_{'short' if plot['fxx'] <= 12 else 'long'}"
 
 
 def _webp(path: Path) -> bytes:
