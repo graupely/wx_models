@@ -1,12 +1,10 @@
 from datetime import datetime, timezone
 
 import numpy as np
-import pandas as pd
 import pyproj
 import pytest
 from cartopy.mpl.geoaxes import GeoAxes
 from matplotlib.image import imread
-from shapely.geometry import Point
 
 from wx_models import plot
 from wx_models.plot import plot_accum, plot_ptype
@@ -36,25 +34,6 @@ def test_plot_ptype_without_asos(ptype_data):
     path = plot_ptype("gfs", VALID, 6, ptype_data, ptype_data / "output")
     assert path.name == "ptype_gfs_20260228_18z_f006.png"
     assert path.stat().st_size > 0
-    assert not path.with_suffix(".csv").exists()
-
-
-@pytest.mark.parametrize(
-    ("reports", "hits"),
-    [
-        ("", 0),
-        (
-            ("KAAA,2026-02-28T17:55:00+00:00,40,-100,KAAA 281755Z -SN RMK AO2\n"
-             "KBBB,2026-02-28T17:55:00+00:00,30,-100,KBBB 281755Z CLR RMK AO2\n"),
-            1,
-        ),
-    ],
-)
-def test_plot_ptype_with_asos(ptype_data, reports, hits):
-    (ptype_data / "asos_20260228_18z.csv").write_text(HEADER + reports)
-    path = plot_ptype("gfs", VALID, 6, ptype_data, ptype_data / "output")
-    scores = pd.read_csv(path.with_suffix(".csv")).set_index("category")
-    assert scores.loc["Snow", ["tp", "fn", "fp"]].tolist() == [hits, 0, 0]
 
 
 def test_dry_stations_are_drawn_apart(ptype_data):
@@ -70,25 +49,27 @@ def test_dry_stations_are_drawn_apart(ptype_data):
     assert 20 < (dots > 0).sum() < 200
 
 
+def test_mrms_types_fill_the_map_and_stations_are_on_top(tmp_path, write_grib):
+    lats, lons = np.arange(50.0, 24, -0.25), np.arange(235.0, 292, 0.25)
+    flag = np.full((len(lats), len(lons)), 3)
+    write_grib(tmp_path / "mrms_ptype_20260228_18z.grib2", {"tp": flag}, lats, lons)
+    (tmp_path / "asos_20260228_18z.csv").write_text(
+        HEADER + "KAAA,2026-02-28T17:55:00+00:00,40,-100,KAAA 281755Z -FZRA RMK AO2\n"
+    )
+    path = plot_ptype("mrms", VALID, 0, tmp_path, tmp_path / "output")
+    assert path.name == "ptype_mrms_20260228_18z_f000.png"
+    pixels = imread(path)[:500, :, :3]  # without the legend
+    blue, red = ([int(c[i : i + 2], 16) / 255 for i in (1, 3, 5)] for c in ("#2563c9", "#b2182b"))
+    assert np.isclose(pixels, blue, atol=0.01).all(axis=-1).mean() > 0.3
+    assert 5 < np.isclose(pixels, red, atol=0.01).all(axis=-1).sum() < 200
+
+
 def test_crowded_places_are_thinned():
     _, ax = plot._map("", plot.REGIONS["us"])
     # The map is about 5000 km and 600 points wide, so half a degree is about 5 points.
     lats, lons = np.array([40, 40.5, 41, 30]), np.array([-96, -96, -96, -96])
     assert plot._spread_out(ax, lons, lats, 9).tolist() == [True, False, True, True]
     assert plot._spread_out(ax, lons[:0], lats[:0], 9).tolist() == []
-
-
-def test_only_the_strongest_center_in_a_cluster_is_labelled():
-    _, ax = plot._map("", plot.REGIONS["us"])
-    centers = [("LOW", 991, 42), ("LOW", 990, 41), ("LOW", 1000, 30), ("HIGH", 1030, 41.5),
-               ("HIGH", 1035, 42.5)]  # fmt: skip
-    analysis = pd.DataFrame(
-        [(feature, strength, Point(-96, lat)) for feature, strength, lat in centers],
-        columns=["feature", "strength", "geometry"],
-    )
-    plot._draw_fronts(ax, analysis, VALID)
-    labels = [text.get_text() for text in ax.texts]
-    assert labels[:-1] == ["H", "1035", "L", "990", "L", "1000"]
 
 
 def test_plot_accum(tmp_path, write_grib):
@@ -107,13 +88,9 @@ def test_overlays_fit_the_map(ptype_data, write_grib):
     with open(ptype_data / "gfs_weather_20260228_12z_f006.grib2", "ab") as file:
         write_grib(ptype_data / "850.grib2", {"t": warm_south}, LATS, LONS)
         file.write((ptype_data / "850.grib2").read_bytes())
-    (ptype_data / "wpc_20260228_18z.txt").write_text(
-        "VALID 022818Z\nHIGHS 1030 4020855\nLOWS 993 3500995\nCOLD 3500995 3001010\n"
-        "WARM 3500995 3500900\nSTNRY 4501000 4500900\nOCFNT 3500995 4001000\nTROF 4001100 3801080\n"
-    )
     path = plot_ptype("gfs", VALID, 6, ptype_data, ptype_data / "output")
     base = imread(path)
-    for name in ("pressure", "freezing", "fronts"):
+    for name in ("pressure", "freezing"):
         overlay = imread(path.with_name(f"{path.stem}_{name}.png"))
         assert overlay.shape == base.shape
         drawn = overlay[..., 3] > 0
@@ -121,14 +98,6 @@ def test_overlays_fit_the_map(ptype_data, write_grib):
         # Nothing over the title or the legend, in the lower left.
         assert not drawn[:60].any()
         assert not drawn[-100:-60, 20:200].any()
-
-
-def test_colorado_map_has_no_national_scores(ptype_data):
-    (ptype_data / "asos_20260228_18z.csv").write_text(HEADER)
-    path = plot_ptype("gfs", VALID, 6, ptype_data, ptype_data / "output", "colorado")
-    assert path.name == "ptype_gfs_20260228_18z_f006_colorado.png"
-    assert imread(path).shape == (780, 1170, 4)
-    assert not path.with_suffix(".csv").exists()
 
 
 @pytest.mark.parametrize("region", ["us", "colorado"])

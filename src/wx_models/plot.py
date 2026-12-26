@@ -20,11 +20,16 @@ from matplotlib.image import imsave
 from matplotlib.patches import Patch
 from scipy.spatial import cKDTree
 
-from wx_models import asos, models, mrms, satellite, wpc
-from wx_models.categories import CATEGORIES, DISPLAY_PRIORITY, dominant
+from wx_models import asos, models, mrms, satellite
+from wx_models.categories import (
+    CATEGORIES,
+    DISPLAY_PRIORITY,
+    FREEZING_RAIN,
+    ICE_PELLETS,
+    dominant,
+)
 from wx_models.clock import label
 from wx_models.models import MODELS
-from wx_models.verify import GridMatcher, verify_grid
 
 PLATE = ccrs.PlateCarree()
 
@@ -73,7 +78,6 @@ PTYPE_STYLE = {
 }
 # Leave out what is closer than this, in points, to the same thing. Maps are 648 points wide.
 STATION_GAP = 9
-CENTER_GAP = 45
 # NWS precipitation scale, inches. The last colour is for amounts above the last level.
 ACCUM_LEVELS = [0.01, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 20]
 ACCUM_COLORS = [
@@ -104,6 +108,17 @@ def _map(title: str, region: Region):
     _draw_places(ax, region)
     ax.set_title(title, fontsize=13, fontweight="bold")
     return fig, ax
+
+
+def download_borders() -> None:
+    """Fetch the coastlines and borders, if this is the first time that they are needed.
+
+    Two processes that fetch them at once can each find half a file.
+    """
+    for feature in (
+        cfeature.LAND, cfeature.OCEAN, cfeature.STATES, cfeature.BORDERS, cfeature.COASTLINE
+    ):  # fmt: skip
+        list(feature.with_scale("50m").geometries())  # what the national map uses
 
 
 def _draw_places(ax, region: Region, states: str = "#777777", counties: str = "#999999") -> None:
@@ -230,51 +245,6 @@ def _draw_lines(ax, lats, lons, fields: dict[str, np.ndarray], lines: dict) -> N
                 text.set_path_effects(HALO)
 
 
-def _draw_fronts(ax, analysis: pd.DataFrame, when: datetime) -> None:
-    from metpy.plots import ColdFront, OccludedFront, StationaryFront, WarmFront
-
-    west, east, south, north = ax.get_extent()
-    styles = {
-        "COLD": {"color": "#0000ff", "path_effects": [ColdFront(size=3.5, spacing=2)]},
-        "WARM": {"color": "#e00000", "path_effects": [WarmFront(size=3.5, spacing=2)]},
-        "OCFNT": {"color": "#8000c0", "path_effects": [OccludedFront(size=3.5, spacing=2)]},
-        "STNRY": {"path_effects": [StationaryFront(size=3.5, spacing=2)]},
-        "TROF": {"color": "#a05000", "linestyle": "dashed", "linewidth": 1},
-    }
-    # Of the highs or lows in a cluster, only the strongest is labelled.
-    centers = []
-    for feature, weakest_last in (("HIGH", False), ("LOW", True)):
-        found = analysis[analysis["feature"] == feature]
-        found = found.sort_values("strength", ascending=weakest_last, kind="stable")
-        if len(found):
-            lons, lats = np.array([point.coords[0] for point in found["geometry"]]).T
-            centers.append(found[_spread_out(ax, lons, lats, CENTER_GAP)])
-    fronts = analysis[analysis["feature"].isin(styles)]
-    for row in pd.concat([fronts, *centers]).itertuples():
-        points = ax.projection.transform_points(PLATE, *np.array(row.geometry.coords).T)[:, :2]
-        if row.feature in styles:
-            ax.plot(*points.T, color="white", linewidth=2.5, alpha=0.8)
-            ax.plot(*points.T, **{"linewidth": 1.2, **styles[row.feature]})
-        else:
-            x, y = points[0]
-            if not (west < x < east and south < y < north):
-                continue
-            color = "#0000ff" if row.feature == "HIGH" else "#e00000"
-            text = {"color": color, "ha": "center", "fontweight": "bold", "path_effects": HALO}
-            ax.text(x, y, row.feature[0], fontsize=12, va="center", clip_on=True, **text)
-            ax.annotate(f"{row.strength:.0f}", (x, y), (0, -6), textcoords="offset points",
-                        fontsize=7, va="top", annotation_clip=True, **text)  # fmt: skip
-    ax.set_extent((west, east, south, north), crs=ax.projection)
-    ax.text(0.99, 0.02, f"Fronts: WPC analysis, {label(when)}", transform=ax.transAxes,
-            ha="right", fontsize=9, path_effects=HALO)  # fmt: skip
-
-
-def _save_fronts(fig: Figure, base: Path, valid: datetime, data: Path) -> None:
-    if wpc.available(valid, data):
-        analysis, when = wpc.read(valid, data), wpc.analysis_time(valid)
-        _save_overlay(fig, base, "fronts", lambda ax: _draw_fronts(ax, analysis, when))
-
-
 def _nearest(lats: np.ndarray, lons: np.ndarray, grid: str = "+proj=latlong") -> Callable:
     """Return a function that looks up a field of this grid at any places.
 
@@ -359,39 +329,26 @@ def _add_legend(fig: Figure, ax, region: str, labels: dict[str, str], title: str
     ).set_zorder(10)
 
 
-def places_on_map(region: str, lats, lons) -> list[list[float] | None]:
-    """Return where places are in the image of a type map, or None if they are not on it.
-
-    Positions are shares of the image's width and height, from its top left.
-    """
-    fig, ax = _map("Precipitation type\nand its forecast", REGIONS[region])
-    _add_legend(fig, ax, region, {category: category for category in CATEGORIES}, "Model")
-    fig.draw_without_rendering()
-    points = ax.projection.transform_points(PLATE, np.asarray(lons), np.asarray(lats))[:, :2]
-    pixels = ax.transData.transform(points)
-    inside = ax.get_window_extent()
-    width, height = fig.canvas.get_width_height()
-    return [
-        [round(x / width, 4), round(1 - y / height, 4)] if inside.contains(x, y) else None
-        for x, y in pixels.tolist()
-    ]
-
-
 def plot_ptype(
-    model: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
+    source: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
 ) -> Path:
-    """Map a model's precipitation type.
+    """Map the precipitation type of a model, or of MRMS, for which *fxx* is 0.
 
-    If ASOS reports were downloaded, the types they report are drawn on top. The scores use
-    every station in the country, so only its maps show them and save them as a CSV. Stations
-    without precipitation, pressure, freezing lines and fronts are saved as separate see-through
+    If ASOS reports were downloaded, the types they report are drawn on top. Stations without
+    precipitation, and a model's pressure and freezing lines, are saved as separate see-through
     images, for the viewer to put on top.
     """
-    lats, lons, flags = models.read_ptype(model, valid, fxx, data)
+    labels = {category: category for category in CATEGORIES}
+    if source == "mrms":
+        lats, lons, flags = mrms.read_ptype(valid, data)
+        name, subtitle = "MRMS", "MRMS analysis, which only tells rain from snow"
+        for category in (FREEZING_RAIN, ICE_PELLETS):
+            labels[category] += " (stations only)"
+    else:
+        lats, lons, flags = models.read_ptype(source, valid, fxx, data)
+        name, subtitle = MODELS[source].name, _forecast(source, valid, fxx)
     area = REGIONS[region]
-    fig, ax = _map(
-        f"Precipitation type at {label(valid)}\n{_forecast(model, valid, fxx)}", area
-    )
+    fig, ax = _map(f"Precipitation type at {label(valid)}\n{subtitle}", area)
     map_lats, map_lons, types = _crop(area, lats, lons, dominant(flags))
     ax.pcolormesh(
         map_lons,
@@ -403,25 +360,15 @@ def plot_ptype(
         transform=PLATE,
         zorder=2,
     )
-    labels = {category: category for category in CATEGORIES}
-    title = "Model"
-    scores = stations = None
+    title, stations = name, None
     if asos.available(valid, data):
-        title = "Model (filled) and ASOS (markers)"
+        title = f"{name} (filled) and ASOS (markers)"
         stations = asos.read(valid, data)
         _draw_stations(ax, stations, area.marker_scale)
-        if region == "us":
-            scores = verify_grid(flags, GridMatcher(lats, lons, MODELS[model].match_km), stations)
-    if scores is not None:
-        for row in scores.itertuples():
-            pod, far = (f"{v:.2f}" if np.isfinite(v) else "N/A" for v in (row.pod, row.far))
-            labels[row.category] += f": POD {pod}, FAR {far}, n={row.tp + row.fn}"
     _add_legend(fig, ax, region, labels, title)
-    path = _save(fig, output, "ptype", model, valid, fxx, region)
-    if scores is not None:
-        scores.to_csv(path.with_suffix(".csv"), index=False)
-    if models.has_weather(model, valid, fxx, data):
-        lats, lons, fields = models.read_weather(model, valid, fxx, data)
+    path = _save(fig, output, "ptype", source, valid, fxx, region)
+    if source != "mrms" and models.has_weather(source, valid, fxx, data):
+        lats, lons, fields = models.read_weather(source, valid, fxx, data)
         lats, lons, *values = _crop(area, lats, lons, *fields.values())
         fields = dict(zip(fields, values))
         levels = np.arange(900, 1100, area.pressure_step)
@@ -433,7 +380,6 @@ def plot_ptype(
     if stations is not None:
         scale = area.marker_scale
         _save_overlay(fig, path, "dry", lambda ax: _draw_dry_stations(ax, stations, scale))
-    _save_fronts(fig, path, valid, data)
     return path
 
 
@@ -494,5 +440,4 @@ def plot_accum(
             return look_up(colored, lats, lons, False)
 
         _save_overlay(fig, path, "clouds", lambda ax: _draw_clouds(ax, area, clouds, covered))
-    _save_fronts(fig, path, valid, data)
     return path

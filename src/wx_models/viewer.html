@@ -2,21 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Precipitation forecast viewer</title>
-<meta name="claude:search" content="A viewer for precipitation maps from weather models. Step through forecasts for the days ahead, or look back at the last day to compare models with an analysis and station reports. Maps cover the United States or Colorado with counties, with switches for fronts, pressure and freezing lines. Scores show how close each model came over the last month. A chart shows temperature, wind and precipitation at one airport.">
+<title>January 25-26, 2026 storm</title>
+<meta name="claude:search" content="Maps of the U.S. winter storm of January 25-26, 2026. Step through the storm every 3 hours and compare precipitation totals and types from the MRMS analysis with HRRR and GFS forecasts of 6 to 48 hours, side by side, with station reports, clouds, pressure and freezing lines to switch on or off.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root { color-scheme: light dark; --bg: light-dark(#fff, #0e0e0e); --ink: light-dark(#111, #f2f2f2);
-        --quiet: light-dark(#666, #9c9c9c); --grid: light-dark(#e2e2e2, #333);
-        --line: light-dark(#bbb, #555); --on: light-dark(#111, #f2f2f2); --on-ink: light-dark(#fff, #111);
-        --observed: var(--ink); --hrrr: light-dark(#257de0, #338ced); --gfs: light-dark(#f47230, #e76624);
-        --rain: light-dark(#008a17, #0aac23); --snow: var(--hrrr); --graupel: #e24d8b; --ice: light-dark(#a87900, #d3a01d);
-        --temp: light-dark(#ec4647, #eb6263); --dew: light-dark(#6a4ce2, #9887ef) }
+        --line: light-dark(#bbb, #555); --on: light-dark(#111, #f2f2f2); --on-ink: light-dark(#fff, #111) }
 :root[data-theme=light] { color-scheme: light }
 :root[data-theme=dark] { color-scheme: dark }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 Archivo, Helvetica, Arial, sans-serif }
+h1 { font-size: 20px; line-height: 1.2; margin: 0; padding: 12px 16px 4px }
 header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 3px solid var(--ink);
          padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px 24px }
 fieldset { border: 0; margin: 0; padding: 0; display: flex; align-items: center; gap: 4px }
@@ -26,10 +23,9 @@ button { cursor: pointer }
 button[aria-pressed=true] { background: var(--on); color: var(--on-ink) }
 button:disabled { opacity: .35; cursor: default }
 :focus-visible { outline: 3px solid #e4002b; outline-offset: 1px }
-#status { margin: 0; padding: 10px 16px 0; font-size: 14px }
 #switches { padding: 10px 16px 0; display: flex; flex-wrap: wrap; gap: 8px 24px }
-#key { margin: 0; padding: 10px 16px 0; font-size: 14px }
-#key summary, .numbers summary { cursor: pointer; min-height: 32px }
+#key { padding: 10px 16px 0; font-size: 14px; max-width: 1100px }
+#key summary { cursor: pointer; min-height: 32px }
 #key p { margin: 0 0 8px }
 #maps { display: grid; gap: 12px; padding: 12px 16px;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) }
@@ -37,84 +33,28 @@ button:disabled { opacity: .35; cursor: default }
 .map button { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 0; cursor: zoom-in }
 .map.large { grid-column: 1 / -1 }
 .map.large button { width: max(100%, 1170px); cursor: zoom-out }
-.map .enlarge, .map.large .enlarge { position: sticky; left: 0; width: auto; min-height: 44px; padding: 0 12px; font-size: 14px;
-  border: 1px solid var(--line); border-radius: 4px; margin: 6px 0 2px; cursor: pointer }
 .map button:focus-visible { outline-offset: -3px }
 img { display: block; width: 100%; height: auto; background: #fff }
 .map img + img { position: absolute; inset: 0; background: none }
 #maps p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
-.map svg { position: absolute; inset: 0; width: 100%; height: 100% }
-#profile { grid-column: 1 / -1; max-width: 1100px; scroll-margin-top: var(--top, 60px) }
-#profile h2, #profile h3 { font-size: 16px; margin: 12px 0 0 }
-#maps #profile p { margin: 6px 0; padding: 0; border: 0; font-size: 14px }
-#profile select { width: 100%; max-width: 440px }
-#profile .pair { display: grid; gap: 0 32px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) }
-#profile .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
-#profile .charts svg { display: block; width: 100%; touch-action: pan-y; overflow: visible }
-#profile .charts text { font-size: 12px; fill: var(--quiet) }
-#profile .zoom { gap: 6px; margin-top: 10px; font-size: 14px }
-#profile .zoom span { margin-right: 4px }
-#maps #profile .level { min-height: 40px; font-variant-numeric: tabular-nums }
-#card { align-self: start; padding: 0 0 12px }
-#card h2 { font-size: 16px; margin: 0 }
-#card table { margin: 6px 0; max-width: none }
-#card .closer { font-weight: 700 }
-#maps #card p { margin: 6px 0; padding: 0; border: 0; font-size: 14px }
-#each-measure { margin: 8px 0 }
-#each-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 14px; font-variant-numeric: tabular-nums }
-#each-reading span { min-width: 250px }
-#airport, #scores { padding: 12px 16px 32px; max-width: 1100px }
-#airport h1 { font-size: 22px; line-height: 1.2; margin: 0 }
-#airport h2, #scores h2 { font-size: 16px; margin: 20px 0 0 }
-#airport p, #scores p { margin: 6px 0; font-size: 14px }
-#latest { font-size: 16px !important }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: 14px }
-.legend span::before { content: ""; display: inline-block; width: 18px; height: 3px; margin-right: 6px;
-                       vertical-align: middle; background: var(--c) }
-#reading { position: sticky; top: var(--top, 60px); background: var(--bg); padding: 6px 0; font-size: 14px;
-           font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--grid) }
-#reading table { border-collapse: collapse }
-#reading td, #reading th { padding: 0 14px 0 0; text-align: left; font-weight: 400 }
-#reading th { font-weight: 700 }
-#airport svg, #scores svg { display: block; width: 100%; touch-action: pan-y; overflow: visible }
-#airport svg text, #scores svg text { font-size: 12px; fill: var(--quiet) }
-#score-panels { display: grid; gap: 0 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) }
-.numbers { margin-top: 20px; font-size: 14px }
-.numbers div { overflow-x: auto }
-.numbers table { border-collapse: collapse; font-variant-numeric: tabular-nums }
-.numbers td, .numbers th { padding: 4px 12px 4px 0; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--grid) }
-.types { width: 100%; max-width: 560px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums }
-.types td, .types th { padding: 8px 4px; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid) }
-.types th:first-child { text-align: left }
-.types td { background: color-mix(in srgb, var(--hrrr) var(--share, 0%), transparent) }
-.types small { display: block; font-size: 11px; color: var(--quiet) }
-.compare { margin: 8px 0 }
-.types .right { font-weight: 700; outline: 2px solid var(--ink); outline-offset: -2px }
 @media (max-width: 600px) {
+  h1 { padding: 10px 12px 2px }
   header { padding: 6px 12px; gap: 6px }
   header fieldset { width: 100% }
-  header select, header fieldset > button:not(.step) { flex: 1; padding: 0 4px }
-  #place { width: calc(56% - 6px) } #product { width: 44% }
-  #status, #key { padding: 8px 12px 0 }
+  header select, #product button { flex: 1; padding: 0 4px }
+  #key { padding: 8px 12px 0 }
   #switches { padding: 8px 12px 0; gap: 6px }
   #switches fieldset { width: 100% }
   #switches button { flex: 1; padding: 0 6px }
-  #overlays button { font-size: 14px; padding: 0 2px }
   #maps { padding: 8px 0 }
   #maps p { padding: 16px 12px }
-  .map .enlarge, .map.large .enlarge { left: 12px; margin-left: 12px }
-  #card { padding: 4px 12px 24px }
-  #profile { padding: 0 12px }
-  #each-reading span { order: -1; width: 100% }
-  #airport, #scores { padding: 12px 12px 32px }
 }
 </style>
 </head>
 <body>
+<h1>Storm of January 25-26, 2026</h1>
 <header>
-  <fieldset id="view" aria-label="Analysis, forecasts, scores or airport"></fieldset>
   <fieldset id="product" aria-label="Plot"></fieldset>
-  <fieldset id="place" aria-label="Area"></fieldset>
   <fieldset id="valid-row" aria-label="Valid time">
     <button class="step" id="valid-back" aria-label="Earlier time">&#8249;</button>
     <select id="valid" aria-label="Valid time"></select>
@@ -126,164 +66,68 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <button class="step" id="fxx-next" aria-label="Longer forecast">&#8250;</button>
   </fieldset>
 </header>
-<p id="status"></p>
-<section id="browse">
-  <div id="switches">
-    <fieldset id="source" aria-label="Sources shown"></fieldset>
-    <fieldset id="overlays" aria-label="Drawn on the maps"></fieldset>
-  </div>
-  <details id="key">
-    <summary>Tap a map to enlarge it. Tap here for the key.</summary>
-    <p id="key-stations">Stations: ● rain, ★ snow, ◆ freezing rain, ▲ ice pellets. Where many are close
-    together, only some are drawn. The scores use all of them. POD is the share of reports the model caught, FAR is the share of its forecasts with no matching report,
-    and n is the number of reports. They are for the whole country.</p>
-    <p id="key-dry">Dry: small grey dots mark stations that reported none of these types.</p>
-    <p id="key-clouds">Clouds are for the end of the period, so rain that fell hours before may be where the clouds
-    have left. On HRRR and GFS maps they are the model's cloud cover: the lighter, the more of the sky is covered. On
-    MRMS maps they are a GOES satellite's infrared view: the lighter, the colder and higher the cloud's top. High clouds
-    can show several miles from where they are, as the satellite sees the U.S. at an angle. So compare where the clouds
-    are, not how light they are.</p>
-    <p id="key-pressure">Pressure: the model's sea level pressure, every 4 mb, or every 2 mb for Colorado.</p>
-    <p id="key-freezing">Freezing: the model's 0°C lines, solid black at 2 m and dashed pink at 850 mb. The pink line
-    is left out where the ground is above 850 mb, which is most of Colorado.</p>
-    <p id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
-    Of highs or lows close together, only the strongest is shown. Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</p>
-    <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6 or 12-hour forecast. GFS starts
-    every 6 hours, so for every other time its forecast is 3 hours longer. Rings are where a
-    station reported a type and HRRR or GFS had another one or none, where both were right between -3 and 3°C, and the
-    airport. Squares are where weather balloons were launched, with what the balloon measured drawn under the
-    forecasts. All sites launch for 00 and 12 UTC, and on some days a few launch extra ones at other times. A black ring means the model on that map was wrong, a grey one that it was right. Tap a ring to see its
-    profile, or use the button under a map to enlarge it. There are none for dry stations where a model had precipitation.</p>
-    <p id="key-length">GFS starts every 6 hours, and so do the HRRR runs that go past 18 hours. Lengths past
-    48 hours are only from GFS, so they have a map every 6 hours. When no run has exactly the
-    forecast length you pick, the map uses the next longer one: its last hours for a total, or the type at its end. The
-    map's title says so.</p>
-    <p id="key-card">Scores under the maps are for this one forecast. Placement is 1 when an amount is in the right places
-    and 0 when it is all in the wrong ones, and a miss of up to 40 miles counts as partly right. The typical miss is the
-    average difference from MRMS where either had 0.01 inches. A score is left out where there was too little to judge.
-    Types count a mix once, and the legends on the maps count it under each of its types, so they can differ a little.</p>
-    <p>Times are Mountain time. Model runs are named by their start in UTC.</p>
-  </details>
-  <main id="maps"></main>
-</section>
-<section id="scores" hidden>
-  <p id="score-times"></p>
-  <h2 id="each-title"></h2>
-  <select id="each-measure" aria-label="Score to show"></select>
-  <div class="legend"><span style="--c: var(--hrrr)">HRRR</span><span style="--c: var(--gfs)">GFS</span></div>
-  <div id="each-chart"></div>
-  <div id="each-reading">
-    <button id="each-back" aria-label="Earlier time">&#8249;</button>
-    <button id="each-next" aria-label="Later time">&#8250;</button>
-    <span aria-live="polite"></span>
-    <button id="each-maps">Show its maps</button>
-  </div>
-  <p id="each-tally"></p>
-  <div id="score-totals">
-    <h2>All of them together, by forecast length</h2>
-    <div id="score-panels"></div>
-    <p>Each score is for the last 6 hours of the forecast, against MRMS for the same hours. The 1 and 3 hour scores are
-    for 1 and 3 hours, so they are drawn apart. GFS only starts every 6 hours, so those come from the end of its 6-hour
-    forecast.</p>
-    <p>The placement score is 1 when the amounts are in the right places and 0 when they are all in the wrong ones. It
-    looks about 40 miles around each point, so a near miss counts as partly right. Points are left out where MRMS had
-    too little of an amount to judge.</p>
-    <p>The bars show the 95% range. A ring marks a length where that model's placement is better than the other's by more
-    than chance would explain, on the same days. About 1 comparison in 20 gets a ring by luck, so trust several in a row
-    over a single one. If one storm lasts several days, the bars are too short.</p>
-    <p id="score-mountains">MRMS often misses snow in the mountains, so a model that looks too wet in Colorado may not
-    be.</p>
-    <details class="numbers"><summary>Show the numbers</summary><div id="score-numbers"></div></details>
-  </div>
-  <div id="score-types"></div>
-</section>
-<section id="airport" hidden>
-  <h1 id="airport-name"></h1>
-  <p id="latest"></p>
-  <p id="low"></p>
-  <p id="high"></p>
-  <p id="runs"></p>
-  <div id="legend" class="legend"></div>
-  <div id="reading" aria-live="polite"></div>
-  <div id="charts"></div>
-  <p>The model values are for the nearest grid point at about the airport's height. The airport's gauge can miss snow as it falls and
-  record it later, when it melts.</p>
-  <details id="values" class="numbers"><summary>Show the numbers, every 3 hours</summary><div></div></details>
-</section>
+<div id="switches">
+  <fieldset id="source" aria-label="Sources shown"></fieldset>
+  <fieldset id="overlays" aria-label="Drawn on the maps"></fieldset>
+</div>
+<details id="key">
+  <summary>Tap a map to enlarge it. Tap here for the key.</summary>
+  <p id="key-stations">Stations: ● rain, ★ snow, ◆ freezing rain, ▲ ice pellets. Where many are close together, only
+  some are drawn.</p>
+  <p id="key-mrms">MRMS types: its flag only tells rain from snow. Freezing rain and ice pellets show as rain or snow, so
+  use the station markers for those. The flag leans partly on model temperatures. The map is blank where no radar covers.</p>
+  <p id="key-dry">Dry: small grey dots mark stations that reported none of these types.</p>
+  <p id="key-clouds">Clouds are for the end of the period, so rain that fell hours before may be where the clouds
+  have left. On HRRR and GFS maps they are the model's cloud cover: the lighter, the more of the sky is covered. On
+  MRMS maps they are a GOES satellite's infrared view: the lighter, the colder and higher the cloud's top. High clouds
+  can show several miles from where they are, as the satellite sees the U.S. at an angle. So compare where the clouds
+  are, not how light they are.</p>
+  <p id="key-pressure">Pressure: the model's sea level pressure, every 4 mb.</p>
+  <p id="key-freezing">Freezing: the model's 0°C lines, solid black at 2 m and dashed pink at 850 mb. The pink line is
+  left out where the ground is above 850 mb.</p>
+  <p id="key-length">A 12-hour total is from a forecast that started 12 hours before. GFS starts every 6 hours, and so do
+  the HRRR runs that go past 18 hours. When no run has exactly the forecast length you pick, the map uses the next longer
+  one: its last hours for a total, or the type at its end. The map's title says so. 48-hour maps are every 6 hours.</p>
+  <p>Times are Mountain time. Model runs are named by their start in UTC.</p>
+</details>
+<main id="maps"></main>
 <script>
 {
 const plots = __PLOTS__;
 const bundles = __BUNDLES__;
-const profileFiles = __PROFILES__;
-const forecast = __FORECAST__;
-const airport = __SERIES__;
-const scores = __SCORES__;
-const cards = __CARDS__;
 const names = {
-  view: { past: "Analysis", ahead: "Forecast", scores: "Scores", airport: airport ? airport.name.split("/")[0] : "" },
-  place: { us: "U.S.", colorado: "Colorado" },
   product: { accum: "Total", ptype: "Type" },
   source: { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" },
-  overlays: { clouds: "Clouds", dry: "Dry", pressure: "Pressure", freezing: "Freezing", fronts: "Fronts", profiles: "Profiles" },
+  overlays: { clouds: "Clouds", dry: "Dry", pressure: "Pressure", freezing: "Freezing" },
 };
 const el = id => document.getElementById(id);
 const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
 const time = v => Date.UTC(v.slice(0, 4), v.slice(4, 6) - 1, v.slice(6, 8), v.slice(9));
-const format = options => {
-  const f = new Intl.DateTimeFormat("en-US", { timeZone: "America/Denver", ...options });
-  return ms => f.format(ms);
-};
-const dayHour = format({ weekday: "short", month: "short", day: "numeric", hour: "numeric" });
-const monthDay = format({ month: "short", day: "numeric" });
-const shortHour = format({ weekday: "short", hour: "numeric" });
-const mountainHour = format({ hour: "2-digit", hourCycle: "h23" });
-const dayMinute = format({ weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
-const localHour = ms => +format({ hour: "numeric", hourCycle: "h23" })(ms);
-const HOUR = 3600e3;
-const cells = (row, values, tag = "td") => { for (const value of values) row.append(make(tag, value)); return row; };
-const svgNode = (tag, attributes, text) => {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-  if (text != null) node.textContent = text;
-  return node;
-};
+const format = new Intl.DateTimeFormat("en-US",
+  { timeZone: "America/Denver", weekday: "short", month: "short", day: "numeric", hour: "numeric" });
+const dayHour = ms => format.format(ms);
 
-const made = forecast ? forecast.made * 1000 : Infinity;
-for (const p of plots) {
-  p.time = time(p.valid);
-  p.view = forecast && p.time - p.fxx * HOUR === time(forecast.run) && p.time >= made - HOUR ? "ahead" : "past";
-}
-const views = Object.keys(names.view).filter(key =>
-  key === "airport" ? airport : key === "scores" ? scores : plots.some(p => p.view === key));
-const drawn = new Set(["clouds", "fronts", "profiles"]), hidden = new Set(), large = new Set();
-const state = { view: views[0], place: "us", product: "accum" };
+const drawn = new Set(["clouds"]), hidden = new Set(), large = new Set();
 // A new version reloads the page, so remember what was being looked at.
 const memory = {
   get: key => { try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; } },
   set: (key, value) => { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* not allowed */ } },
 };
 const before = memory.get("shown");
-for (const group of ["view", "place", "product"]) {
-  const known = group === "view" ? views : plots.map(p => p[group === "place" ? "region" : group]);
-  if (known.includes(before?.[group])) state[group] = before[group];
-}
+const has = product => plots.some(p => p.product === product);
+const state = { product: has(before?.product) ? before.product : has("accum") ? "accum" : "ptype" };
 
-const scored = ["hrrr", "gfs"];
-// The maps that the buttons at the top leave to choose from.
-const choices = () => plots.filter(p =>
-  p.view === state.view && p.region === state.place && p.product === state.product);
+const choices = () => plots.filter(p => p.product === state.product);
 const find = (source, valid, fxx) => {
   const found = choices().filter(p => p.source === source && p.valid === valid);
-  if (state.view === "ahead") return found[0];
+  // MRMS types are for the time itself, so they go with every length.
+  if (source === "mrms" && state.product === "ptype") return found[0];
   // Where no run has this length, the next longer one stands in for the type.
   const reach = state.product === "ptype" ? 6 : 1;
   return found.filter(p => p.fxx >= fxx && p.fxx < +fxx + reach).sort((a, b) => a.fxx - b.fxx)[0];
 };
 // Totals have the lengths to choose from. Types can also have ones that stand in for them.
-function mapLengths(all) {
-  const totals = plots.filter(p => p.view === state.view && p.region === state.place && p.product === "accum");
-  return (totals.length ? totals : all).map(p => p.fxx);
-}
+const lengths = [...new Set(plots.filter(p => p.product === (has("accum") ? "accum" : "ptype") && p.fxx).map(p => p.fxx))].sort((a, b) => a - b);
 
 // On the web, many maps come in one file. Otherwise each map is a file.
 const loading = new Map(), images = new Map();
@@ -308,27 +152,17 @@ function setImage(image, file) {
     () => { image.alt = "This map did not load. Check your connection and try again."; });
 }
 
-// A length or product may not have a map for the wanted time. The closest is shown, and
-// the wanted time is kept, so that going back returns to it.
-let wanted;
+// A length may not have a map for the wanted time. The closest is shown, and the wanted time is
+// kept, so that going back returns to it.
+let wanted = before?.wanted ?? time("20260126_00");
 function listTimes() {
-  const all = choices(), atScores = state.view === "scores";
-  const lengths = [...new Set(atScores ? scoredLengths(state.product === "accum" ? "amounts" : "types") : mapLengths(all))].sort((a, b) => a - b);
-  const length = lengths.includes(+el("fxx").value) ? +el("fxx").value : lengths.includes(6) ? 6 : lengths[0];
-  el("fxx").replaceChildren(...lengths.map(v => new Option(`${v}-hour forecast`, v)));
-  el("fxx").value = length;
-  if (atScores) return;
-  const valids = [...new Set(all.filter(p => Object.keys(names.source).some(key => find(key, p.valid, length))).map(p => p.valid))].sort();
+  const fxx = el("fxx").value;
+  // MRMS types have no length, so a time is listed when a model has a map for it.
+  const sources = Object.keys(names.source).filter(key => state.product === "accum" || key !== "mrms");
+  const valids = [...new Set(choices().map(p => p.valid))].sort().filter(v => sources.some(key => find(key, v, fxx)));
   el("valid").replaceChildren(...valids.map(v => new Option(dayHour(time(v)), v)));
-  if (!valids.length) return;
-  el("valid").value = valids.reduce((a, b) =>
+  if (valids.length) el("valid").value = valids.reduce((a, b) =>
     Math.abs(time(b) - wanted) < Math.abs(time(a) - wanted) ? b : a);
-}
-// Forecasts open on the next time still to come, and checks on the latest.
-function openingTime() {
-  const times = plots.filter(p => p.view === state.view).map(p => p.time);
-  return state.view === "ahead" ? Math.min(...times.filter(t => t >= Date.now()), Math.max(...times))
-    : Math.max(...times);
 }
 
 function addButtons(group, keys, onClick) {
@@ -339,20 +173,7 @@ function addButtons(group, keys, onClick) {
     el(group).append(button);
   }
 }
-addButtons("view", views, key => {
-  if (key === state.view) return;
-  state.view = key;
-  if (key === "airport") return;
-  if (key !== "scores") wanted = openingTime();
-  listTimes();
-});
-for (const group of ["place", "product"]) {
-  const field = group === "place" ? "region" : group;
-  addButtons(group, Object.keys(names[group]).filter(key => plots.some(p => p[field] === key)), key => {
-    state[group] = key;
-    listTimes();
-  });
-}
+addButtons("product", Object.keys(names.product).filter(has), key => { state.product = key; listTimes(); });
 const toggle = (set, key) => { set.has(key) ? set.delete(key) : set.add(key); };
 addButtons("source", Object.keys(names.source), key => toggle(hidden, key));
 addButtons("overlays", Object.keys(names.overlays), key => toggle(drawn, key));
@@ -376,15 +197,14 @@ const keys = { ArrowLeft: ["valid", -1], ArrowRight: ["valid", 1],
 document.addEventListener("keydown", event => {
   // With another key held down, an arrow is the browser's, such as Alt and left to go back.
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  if (!keys[event.key] || event.target.tagName === "SELECT" || el(`${keys[event.key][0]}-row`).hidden) return;
+  if (!keys[event.key] || event.target.tagName === "SELECT") return;
   event.preventDefault();
   step(...keys[event.key]);
 });
 
 // Tapping a map enlarges it around the tapped point. It stays enlarged while stepping.
-function drawMap(key, { file, overlays }, stations) {
-  const box = document.createElement("div"), button = document.createElement("button");
-  const image = document.createElement("img");
+function drawMap(key, { file, overlays }) {
+  const box = make("div"), button = make("button"), image = make("img");
   image.width = 1170; image.height = 780;
   image.alt = `${names.source[key]} ${names.product[state.product].toLowerCase()} map`;
   const label = image.alt;
@@ -394,28 +214,14 @@ function drawMap(key, { file, overlays }, stations) {
   button.append(image);
   for (const name of Object.keys(names.overlays)) {
     if (!drawn.has(name) || !overlays[name]) continue;
-    const overlay = document.createElement("img");
+    const overlay = make("img");
     overlay.alt = "";
     setImage(overlay, overlays[name]);
     button.append(overlay);
   }
-  if (stations.length) button.append(drawRings(key, stations));
   box.append(button);
-  // Where rings are close together, a tap on the map opens a station, so there is a button too.
-  const enlarge = stations.length ? make("button") : null;
-  if (enlarge) {
-    enlarge.className = "enlarge";
-    enlarge.addEventListener("click", () => {
-      toggle(large, key);
-      size();
-      box.scrollLeft = (button.offsetWidth - box.clientWidth) / 2;
-      enlarge.scrollIntoView({ block: "nearest" });
-    });
-    box.append(enlarge);
-  }
   const size = () => {
     box.classList.toggle("large", large.has(key));
-    if (enlarge) enlarge.textContent = `${large.has(key) ? "Shrink" : "Enlarge"} the ${names.source[key]} map`;
     button.setAttribute("aria-label", `${label}, ${large.has(key) ? "shrink" : "enlarge"}`);
   };
   size();
@@ -424,8 +230,6 @@ function drawMap(key, { file, overlays }, stations) {
     // A key press has no position, so use the middle of the map.
     const x = event.detail ? (event.clientX - before.left) / before.width : 0.5;
     const y = event.detail ? (event.clientY - before.top) / before.height : 0.5;
-    const near = event.detail && nearestStation(stations, x * before.width, y * before.height, before);
-    if (near) { pickStation(near.id, true); return; }
     const top = before.top + y * before.height;
     toggle(large, key);
     size();
@@ -436,63 +240,29 @@ function drawMap(key, { file, overlays }, stations) {
   return box;
 }
 
-function describe() {
-  if (!forecast) return "";
-  const age = Math.floor((Date.now() - made) / HOUR);
-  const old = age >= 12 ? ` These maps are ${age} hours old.` : "";
-  const start = time(forecast.run);
-  if (state.view === "ahead") {
-    const total = state.product === "accum" ? ` Totals start at ${dayHour(start)}.` : "";
-    return `From the ${forecast.run.slice(9)} UTC runs, updated ${dayMinute(made)}.${total}${old}`;
-  }
-  return `Past forecasts beside what happened, updated ${dayMinute(made)}.${old}`;
-}
-
 function show() {
-  for (const group of ["view", "place", "product"])
-    for (const button of el(group).children)
-      button.setAttribute("aria-pressed", button.id === `${group}-${state[group]}`);
-  const atAirport = state.view === "airport", atScores = state.view === "scores";
-  for (const id of ["place", "product"]) el(id).hidden = atAirport;
-  for (const id of ["valid-row", "browse", "status"]) el(id).hidden = atAirport || atScores;
-  el("view").hidden = views.length < 2;
-  el("airport").hidden = !atAirport;
-  el("scores").hidden = !atScores;
-  el("fxx-row").hidden = state.view !== "past" && !atScores;
-  memory.set("shown", { ...state, wanted, fxx: el("fxx").value, at: Date.now() });
+  for (const button of el("product").children)
+    button.setAttribute("aria-pressed", button.id === `product-${state.product}`);
+  memory.set("shown", { ...state, wanted, fxx: el("fxx").value });
   for (const id of ["valid", "fxx"]) {
     el(`${id}-back`).disabled = el(id).selectedIndex <= 0;
     el(`${id}-next`).disabled = el(id).selectedIndex === el(id).length - 1;
   }
-  if (atAirport) { drawAirport(); return; }
-  if (atScores) { drawScores(); return; }
-
-  el("status").textContent = describe();
   const valid = el("valid").value, fxx = el("fxx").value, all = choices();
-  const inUse = Object.keys(names.source).filter(key => all.some(p => p.source === key));
-  for (const key of Object.keys(names.source)) {
-    el(`source-${key}`).hidden = !inUse.includes(key);
-    el(`source-${key}`).setAttribute("aria-pressed", !hidden.has(key));
-  }
+  for (const key of Object.keys(names.source)) el(`source-${key}`).setAttribute("aria-pressed", !hidden.has(key));
   for (const key of Object.keys(names.overlays)) {
     const button = el(`overlays-${key}`);
-    button.hidden = key === "profiles" ? !hasProfiles(valid, fxx) : !all.some(p => p.overlays[key]);
+    button.hidden = !all.some(p => p.overlays[key]);
     button.setAttribute("aria-pressed", drawn.has(key));
     el(`key-${key}`).hidden = button.hidden || !drawn.has(key);
   }
-  el("overlays").hidden = [...el("overlays").children].every(button => button.hidden);
-  el("key-card").hidden = state.view !== "past" || !cards[state.place];
-  el("key-length").hidden = state.view !== "past";
-  el("key-stations").hidden = state.product !== "ptype" || state.view !== "past";
-  const shown = inUse.filter(key => !hidden.has(key));
+  for (const id of ["key-stations", "key-mrms"]) el(id).hidden = state.product !== "ptype";
+  const shown = Object.keys(names.source).filter(key => !hidden.has(key));
   const scrolled = new Map(shown.map(key => [key, el(`map-${key}`)?.scrollLeft ?? 0]));
-  const stations = drawn.has("profiles") && hasProfiles(valid, fxx) ? getProfiles(profileFiles[valid][fxx]) : null;
   el("maps").replaceChildren(...shown.map(key => {
     const found = find(key, valid, fxx);
-    return found ? drawMap(key, found, stations?.list ?? [])
-      : make("p", `There is no ${names.source[key]} map for this time. Its forecasts stop before then, or the run was not ready yet.`);
-  }), ...(stations ? [drawProfile(stations)] : offerProfiles(valid)), ...(state.view === "past" ? drawCard(valid, +fxx) : []));
-  if (stations) fillProfile(stations);
+    return found ? drawMap(key, found) : make("p", `There is no ${names.source[key]} map for this time.`);
+  }));
   for (const [key, left] of scrolled) if (el(`map-${key}`)) el(`map-${key}`).scrollLeft = left;
   // Fetch the maps for the times on either side, so stepping feels immediate.
   for (const by of [-1, 1]) {
@@ -506,679 +276,9 @@ function show() {
   }
 }
 
-// Profiles go with maps of some forecast lengths. Each has a file, loaded when it is needed.
-const hasProfiles = (valid, fxx) => state.view === "past" && state.product === "ptype" && fxx in (profileFiles[valid] ?? {});
-const profiles = new Map();
-let station;
-function getProfiles(file) {
-  if (!profiles.has(file)) {
-    profiles.set(file, { note: "Loading the profiles." });
-    fetch(file).then(r => {
-      if (!r.ok) throw new Error(r.status);
-      return r.json();
-    }).then(found => {
-      for (const s of found.stations) for (const key of scored) s[key].hours = found.hours[key];
-      profiles.set(file, found);
-    }, () => {
-      profiles.set(file, { note: "The profiles did not load. Check your connection, then pick another time and come back." });
-    }).then(() => {
-      const valid = el("valid").value, fxx = el("fxx").value;
-      if (hasProfiles(valid, fxx) && profileFiles[valid][fxx] === file) show();
-      // The next look at this map tries again.
-      if (profiles.get(file).note) profiles.delete(file);
-    });
-  }
-  const found = profiles.get(file);
-  return { ...found, list: (found.stations ?? []).filter(s => s.at[state.place]) };
-}
-const typeNames = ["no precipitation", "rain", "snow", "freezing rain", "ice pellets"];
-const celsius = value => value == null ? "" : `${value.toFixed(1)}°C`;
-
-// Each ring has the map's own size, 1170 by 780.
-function drawRings(key, stations) {
-  const svg = svgNode("svg", { viewBox: "0 0 1170 780", "aria-hidden": "true" });
-  const ring = (s, attributes) => svgNode("circle", { cx: s.at[state.place][0] * 1170, cy: s.at[state.place][1] * 780, fill: "none", ...attributes });
-  const wrong = s => s.type != null && s[key].type !== s.type;
-  // Squares are launch sites.
-  for (const s of stations) if (s.balloon && s.type == null) {
-    const [x, y] = s.at[state.place];
-    svg.append(svgNode("rect", { x: x * 1170 - 7, y: y * 780 - 7, width: 14, height: 14, fill: "none", stroke: "#111", "stroke-width": 1.6 }));
-  }
-  for (const s of [...stations].filter(s => !s.balloon || s.type != null).sort((a, b) => wrong(a) - wrong(b)))
-    svg.append(ring(s, { r: 8, stroke: wrong(s) ? "#111" : "#8a8a8a", "stroke-width": 1.6 }));
-  for (const s of stations) if (s.id === station) svg.append(ring(s, { class: "picked", r: 14, stroke: "#e4002b", "stroke-width": 4 }));
-  return svg;
-}
-function nearestStation(stations, x, y, { width, height }) {
-  const far = s => Math.hypot(s.at[state.place][0] * width - x, s.at[state.place][1] * height - y);
-  const near = stations.reduce((a, b) => !a || far(b) < far(a) ? b : a, null);
-  return near && far(near) <= 16 ? near : null;
-}
-function pickStation(id, scroll) {
-  station = id;
-  show();
-  document.documentElement.style.setProperty("--top", `${document.querySelector("header").offsetHeight}px`);
-  if (scroll) el("profile").scrollIntoView({ block: "start" });
-}
-
-// Most lengths have none, so say where they are.
-function offerProfiles(valid) {
-  const times = Object.keys(profileFiles).filter(v => choices().some(p => p.valid === v)).sort();
-  if (state.view !== "past" || state.product !== "ptype" || !times.length || hasProfiles(valid, el("fxx").value)) return [];
-  const box = make("section"), closest = times.reduce((a, b) => Math.abs(time(b) - time(valid)) <= Math.abs(time(a) - time(valid)) ? b : a);
-  const near = length => Math.abs(length - el("fxx").value), length = Object.keys(profileFiles[closest]).reduce((a, b) => near(b) < near(a) ? b : a);
-  const button = make("button", `Show the ${length}-hour profiles for ${dayHour(time(closest))}`);
-  button.addEventListener("click", () => {
-    drawn.add("profiles");
-    el("fxx").value = length;
-    wanted = time(closest);
-    listTimes();
-    show();
-    scrollTo(0, 0);
-  });
-  box.id = "profile";
-  box.append(make("h2", "Profiles at stations"), make("p", "These go with the 6 and 12-hour forecast maps."), button);
-  return [box];
-}
-
-const titled = s => s.name ? `${s.name} (${s.id})` : s.id;
-function drawProfile({ note, list, airport: home }) {
-  const box = make("section");
-  box.id = "profile";
-  box.append(make("h2", "Profiles at stations"));
-  if (note) { box.append(make("p", note)); return box; }
-  const select = make("select");
-  select.setAttribute("aria-label", "Station");
-  select.append(new Option("Tap a ring, or pick a station", ""));
-  const label = s => s.balloon && s.id !== home ? titled(s) : [titled(s), s.type == null ? "no report" : typeNames[s.type], celsius(s.temp)].filter(Boolean).join(", ");
-  const other = s => s.miss && scored.some(key => s[key].type && s[key].type !== s.type);
-  for (const [title, fits] of [["Airport", s => s.id === home], ["Weather balloons", s => s.id !== home && s.balloon], ["A model had another type", s => s.id !== home && other(s)],
-    ["A model had no precipitation", s => s.id !== home && s.miss && !other(s)], ["Both right, near freezing", s => s.id !== home && !s.miss && !s.balloon]]) {
-    const group = make("optgroup");
-    group.label = title;
-    group.append(...list.filter(fits).map(s => new Option(label(s), s.id)).sort((a, b) => a.text < b.text ? -1 : 1));
-    if (group.children.length) select.append(group);
-  }
-  select.value = list.some(s => s.id === station) ? station : "";
-  select.addEventListener("change", () => pickStation(select.value));
-  box.append(select);
-  return box;
-}
-
-// Left: temperature. Right: water and ice in the air. Both models share the scales.
-const water = { rain: "Rain", snow: "Snow", graupel: "Graupel", cloud: "Cloud water", ice: "Cloud ice" };
-const dashes = { graupel: "7 3", cloud: "2 3", ice: "8 3 2 3", wet: "5 3" };
-// The tops to choose from, in meters, and how far apart to label heights. Lower ones zoom in.
-const tops = { 5000: 1000, 2000: 500, 1000: 200 }, full = 5000;
-let top = full;
-function zoomProfile(found, meters) {
-  top = meters;
-  const box = el("profile");
-  // Holding its height keeps the page from jumping while it is drawn again.
-  box.style.minHeight = `${box.offsetHeight}px`;
-  while (box.lastChild.tagName !== "SELECT") box.lastChild.remove();
-  fillProfile(found);
-  box.style.minHeight = "";
-  el(`top-${meters}`).focus({ preventScroll: true });
-}
-function fillProfile({ list = [] }) {
-  const s = list.find(s => s.id === station);
-  if (!s) return;
-  const balloon = s.balloon, reports = s.type != null || !balloon || s.temp != null;
-  const values = field => [...scored.map(key => s[key]), ...(balloon ? [balloon] : [])].flatMap(from =>
-    (from[field] ?? []).filter((v, i) => v != null && (!i || from.height[i - 1] < top)));
-  // Very dry air would squeeze the rest, so its dewpoint can run off the chart.
-  const zoomed = top < full, least = Math.min(...values("temp")) - (zoomed ? 5 : 10), dry = values("dew").some(v => v < least);
-  const temps = [...values("temp"), ...values("dew").map(v => Math.max(v, least)), s.temp ?? []].flat();
-  // Freezing is always on the whole chart, and on a zoomed one when it is close.
-  if (!zoomed || Math.min(...temps.map(Math.abs)) < 5) temps.push(0);
-  const range = Math.max(...temps) - Math.min(...temps), step = range > 40 ? 20 : range > 15 ? 10 : range > 8 ? 5 : 2;
-  const edge = Math.min(step, 5), cold = Math.floor(Math.min(...temps) / edge) * edge, warm = Math.ceil((Math.max(...temps) + 0.1) / edge) * edge;
-  const most = Math.max(0.05, ...Object.keys(water).flatMap(values));
-  const gap = [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5].find(size => most / size <= 3) ?? 10, wettest = Math.ceil(most / gap) * gap;
-  const reported = s.type == null ? "It has no report that can be scored." : `It reported ${typeNames[s.type]}${s.temp == null ? "" : ` at ${celsius(s.temp)}`}.`;
-  const pair = make("div");
-  pair.className = "pair";
-  el("profile").append(make("h3", titled(s)));
-  if (reports) el("profile").append(make("p", reported));
-  if (balloon) el("profile").append(make("p", `Pale wide lines: temperature and dewpoint measured by ${balloon.km > 5 ? `${balloon.name}'s weather balloon, ${Math.round(balloon.km / 1.609)} miles away` : "a weather balloon"}, launched ${/_(00|12)$/.test(el("valid").value) ? "about an hour before" : "within 2 hours of"} this time.`));
-  el("profile").append(pair);
-  const readers = [];
-  // Both are put on the page before drawing, as that sets how wide they are.
-  const parts = scored.map(() => make("div"));
-  pair.append(...parts);
-  scored.forEach((key, i) => {
-    const model = s[key], part = parts[i], charts = make("div"), level = make("p");
-    const verdict = s.type == null ? "" : model.type === s.type ? " (right)" : " (wrong)";
-    charts.className = "charts";
-    level.className = "level";
-    part.append(make("h3", `${names.source[key]}, ${model.hours}-hour forecast: ${typeNames[model.type]}${verdict}`),
-      make("p", `Its ground is at ${model.ground.toLocaleString("en-US")} m.`), charts, level);
-    charts.append(
-      sketch(charts, model, `${names.source[key]} temperature`, ["temp", "wet", "dew"], cold, warm, step, "°C", s.temp, balloon),
-      sketch(charts, model, `${names.source[key]} rain, snow, graupel, cloud water and cloud ice`, Object.keys(water), 0, wettest, gap, "g/kg"));
-    readers.push(height => {
-      const i = model.height.reduce((a, h, j) => Math.abs(h - height) < Math.abs(model.height[a] - height) ? j : a, 0);
-      const held = Object.keys(water).filter(name => model[name][i] > 0).map(name => `${water[name].toLowerCase()} ${model[name][i]}`);
-      level.textContent = `${model.height[i].toLocaleString("en-US")} m up: ${celsius(model.temp[i])}, wet-bulb ${celsius(model.wet[i])}, dewpoint ${celsius(model.dew[i])}. `
-        + (i ? held.length ? `${held.join(", ")} g/kg.` : "Nothing in the air." : "");
-    });
-  });
-  const measured = make("p");
-  measured.className = "level";
-  const read = height => {
-    if (balloon) {
-      const i = balloon.height.reduce((a, h, j) => Math.abs(h - height) < Math.abs(balloon.height[a] - height) ? j : a, 0);
-      measured.textContent = `Balloon, ${balloon.height[i].toLocaleString("en-US")} m up: ${celsius(balloon.temp[i])}, wet-bulb ${celsius(balloon.wet[i])}, dewpoint ${celsius(balloon.dew[i])}.`;
-    }
-    for (const reader of readers) reader(height);
-    for (const line of document.querySelectorAll("#profile .cursor")) for (const end of ["y1", "y2"]) line.setAttribute(end, levelY(height));
-  };
-  for (const svg of pair.querySelectorAll("svg")) for (const name of ["pointermove", "pointerdown"])
-    svg.addEventListener(name, event => read(Math.min(top, Math.max(0, levelAt(event.clientY - svg.getBoundingClientRect().top)))));
-  read(0);
-  if (balloon) pair.after(measured);
-  const legend = make("div");
-  legend.className = "legend";
-  for (const [name, text, color] of [["temp", "Temperature", "temp"], ["wet", "Wet-bulb", "ink"], ["dew", "Dewpoint", "dew"],
-    ...Object.entries(water).map(([name, text]) => [name, text, name === "cloud" ? "quiet" : name])]) {
-    const item = make("i"), line = svgNode("svg", { width: 26, height: 10, "aria-hidden": "true" });
-    line.append(svgNode("line", { x1: 0, x2: 24, y1: 5, y2: 5, stroke: `var(--${color})`, "stroke-width": 2, "stroke-dasharray": dashes[name] ?? "none" }));
-    item.append(line, text);
-    item.style.fontStyle = "normal";
-    legend.append(item);
-  }
-  const zoom = make("fieldset");
-  zoom.className = "zoom";
-  zoom.setAttribute("aria-label", "Heights shown");
-  zoom.append(make("span", "Zoom"), ...Object.keys(tops).reverse().map(meters => {
-    const button = make("button", `0–${meters / 1000} km`);
-    button.id = `top-${meters}`;
-    button.setAttribute("aria-pressed", +meters === top);
-    button.addEventListener("click", () => zoomProfile({ list }, +meters));
-    return button;
-  }));
-  pair.before(zoom, legend);
-  const table = make("table"), numbers = make("details"), holder = make("div");
-  table.append(cells(make("tr"), ["Model", "Height, m", "Temp, °C", "Wet-bulb, °C", "Dewpoint, °C", ...Object.values(water).map(name => `${name}, g/kg`)], "th"));
-  for (const key of scored) s[key].height.forEach((height, i) => table.append(cells(make("tr"),
-    [names.source[key], height, s[key].temp[i], s[key].wet[i], s[key].dew[i], ...Object.keys(water).map(name => s[key][name][i] ?? "–")])));
-  balloon?.height.forEach((height, i) => table.append(cells(make("tr"),
-    ["Balloon", height, balloon.temp[i], balloon.wet[i], balloon.dew[i], ...Object.keys(water).map(() => "–")])));
-  numbers.className = "numbers";
-  holder.append(table);
-  numbers.append(make("summary", "Show the numbers"), holder);
-  el("profile").append(make("p", `Heights are above the ${balloon ? "ground of each model or launch site" : "model's ground"}.${s.temp == null ? "" : " The large red dot is the station's temperature."}${dry ? " Where the dewpoint leaves the chart, the air is very dry." : ""} ${balloon ? "The thin lines are" : "These are"} the models' own forecasts, not measurements of the air. ${balloon ? "Balloons don't measure rain, snow, graupel or clouds. Model levels" : "Levels"} are about 200 to 300 m apart${zoomed ? ", shown by the small dots" : ""}, so a shallow cold layer can be missing.`), numbers);
-}
-const tall = () => top < full ? 340 : 230;
-const levelY = height => 8 + (1 - height / top) * tall(), levelAt = y => (1 - (y - 8) / tall()) * top;
-function sketch(box, model, title, fields, low, high, gap, unit, dot, balloon) {
-  const width = box.clientWidth / 2 - 4, left = 24;
-  const x = v => left + (v - low) / (high - low) * (width - left - 10);
-  const svg = svgNode("svg", { height: tall() + 44, role: "img", "aria-label": `${title} by height. The numbers are in the table below.` });
-  for (let height = 0; height <= top; height += tops[top]) svg.append(
-    svgNode("line", { x1: left, x2: width, y1: levelY(height), y2: levelY(height), stroke: "var(--grid)" }),
-    svgNode("text", { x: left - 6, y: levelY(height) + 4, "text-anchor": "end" }, height / 1000));
-  for (let n = Math.ceil(low / gap); n * gap <= high + gap / 100; n++) svg.append(
-    svgNode("line", { x1: x(n * gap), x2: x(n * gap), y1: 8, y2: tall() + 8, stroke: n === 0 ? "var(--ink)" : "var(--grid)" }),
-    svgNode("text", { x: x(n * gap), y: tall() + 24, "text-anchor": "middle" }, unit === "g/kg" ? +(n * gap).toFixed(2) : n * gap));
-  svg.append(svgNode("text", { x: (left + width) / 2, y: tall() + 40, "text-anchor": "middle" }, `${unit}, by height in km`));
-  const colors = { wet: "ink", cloud: "quiet" }, clip = svgNode("clipPath", { id: title.replaceAll(" ", "-") });
-  clip.append(svgNode("rect", { x: left - 1, y: 0, width: width - left + 1, height: tall() + 10 }));
-  svg.append(clip);
-  for (const [from, name] of [...(balloon ? ["temp", "dew"].map(name => [balloon, name]) : []), ...[...fields].reverse().map(name => [model, name])]) {
-    let path = "", last;
-    const dots = [];
-    from.height.forEach((height, i) => {
-      const v = from[name][i], held = [i - 1, i, i + 1].some(j => from[name][j]);
-      // Nothing is drawn where there is none.
-      if (name in water && !held) { last = null; return; }
-      if (v == null || (last && last[0] >= top)) return;
-      // End the line at the top of the chart.
-      const part = height > top && last ? (top - last[0]) / (height - last[0]) : 1;
-      const at = [last ? last[0] + part * (height - last[0]) : height, last ? last[1] + part * (v - last[1]) : v];
-      path += `${last ? "L" : "M"}${x(at[1])},${levelY(at[0])}`;
-      last = at;
-      // Zoomed in, dots show how few levels there are.
-      if (from === model && top < full && height <= top && at[1] >= low) dots.push(svgNode("circle", { cx: x(at[1]), cy: levelY(height), r: 2.5, fill: `var(--${colors[name] ?? name})` }));
-    });
-    svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${colors[name] ?? name})`,
-      ...(from === balloon ? { "stroke-width": 6, opacity: 0.35 } : { "stroke-width": 2, "stroke-dasharray": dashes[name] ?? "none" }), "clip-path": `url(#${clip.id})`, "stroke-linejoin": "round" }), ...dots);
-  }
-  if (dot != null) svg.append(svgNode("circle", { cx: x(dot), cy: levelY(0), r: 5, fill: "#e4002b", stroke: "var(--bg)", "stroke-width": 1.5 }));
-  svg.append(svgNode("line", { class: "cursor", x1: left, x2: width, y1: 0, y2: 0, stroke: "var(--quiet)" }));
-  return svg;
-}
-
-// The scores of the maps on show. Bold is the closer model.
-function drawCard(valid, fxx) {
-  const amounts = state.product === "accum", kind = amounts ? "amounts" : "types";
-  const values = scored.map(key => {
-    const map = find(key, valid, fxx);
-    return cards[state.place]?.[kind]?.[key]?.[valid]?.[map?.fxx];
-  });
-  if (!values.some(Boolean)) return [];
-  const box = make("div"), when = dayHour(time(valid));
-  box.id = "card";
-  box.append(make("h2", "Scores of these forecasts"), make("p", amounts
-    ? `For the ${fxx} hour${fxx > 1 ? "s" : ""} to ${when}, against MRMS.` : `Against station reports at ${when}.`));
-  const offBy = ratio => Math.abs(Math.log(Math.max(ratio, 1e-6))), low = value => -value;
-  // Each row has a label, how to write it, and how far off a value is.
-  const rows = amounts ? [["Total compared with MRMS", ratio => percent(wetter(ratio)), offBy],
-    ...scores.thresholds.map(limit => [`Placement, ${inch(limit)} or more`, share, low]),
-    ["Typical miss", value => value == null ? "–" : `${value.toFixed(2)} in`, value => value]]
-    : ["caught", "right when forecast"].flatMap(what =>
-      ["Rain", "Snow", "Freezing rain", "Ice pellets"].map(type => [`${type}, ${what}`, whole, low]));
-  const table = make("table");
-  table.className = "types";
-  table.append(cells(make("tr"), ["", ...scored.map(key => names.source[key])], "th"));
-  rows.forEach(([label, text, far], i) => {
-    const pair = values.map(v => v?.[i] ?? null);
-    if (pair.every(v => v == null)) return;
-    const line = make("tr"), texts = pair.map(text);
-    line.append(make("th", label));
-    pair.forEach((v, j) => {
-      const cell = make("td", texts[j]), other = pair[1 - j];
-      if (v != null && other != null && texts[0] !== texts[1] && far(v) < far(other)) cell.className = "closer";
-      line.append(cell);
-    });
-    table.append(line);
-  });
-  if (table.rows.length > 1) box.append(table,
-    make("p", "Bold did better this time. One forecast can't show which model is better in general."));
-  else box.append(make("p", "There was too little precipitation to judge."));
-  return [box];
-}
-
-const scoredLengths = kind => [...new Set(scored.flatMap(key =>
-  Object.keys(scores[kind][state.place]?.[key] ?? {}).map(Number)))].sort((a, b) => a - b);
-const spread = (score, text) => score?.low == null ? "" : `${text(score.low)} to ${text(score.high)}`;
-const wetter = ratio => ratio == null ? null : 100 * (ratio - 1);
-const percent = value => value == null ? "–" : `${value > 0 ? "+" : ""}${Math.round(value)}%`;
-const whole = value => value == null ? "–" : `${Math.round(value * 100)}%`;
-const inch = limit => limit === 1 ? "1 inch" : `${limit} inches`;
-const share = value => value == null ? "–" : value.toFixed(2);
-
-function drawScores() {
-  const { days, least } = scores;
-  const few = days < least.days ? ` That is too few to tell the models apart, so they say more about this weather. The 95% ranges appear once an amount or type has come up on ${least.days} days.` : "";
-  const { gaps } = scores, first = gaps.length && dayHour(time(gaps[0]));
-  const missing = !gaps.length ? "" : gaps.length === 1 ? ` Scores are missing for ${first}.`
-    : ` Scores are missing for ${gaps.length} times from ${first} to ${dayHour(time(gaps.at(-1)))}.`;
-  el("score-times").textContent = `These scores are from ${scores.times} times on ${days} days, ${dayHour(time(scores.first))} to ${dayHour(time(scores.last))}.${few}${missing}`;
-  const amounts = state.product === "accum";
-  el("score-totals").hidden = !amounts;
-  el("score-types").hidden = amounts;
-  el("score-mountains").hidden = state.place !== "colorado";
-  drawEach();
-  if (amounts) drawTotals(); else drawTypes();
-}
-
-// One point for each forecast of the length picked at the top.
-let eachPicked;
-const measured = { accum: 0, ptype: 0 };
-function eachMeasures() {
-  return state.product === "accum"
-    ? [["Total compared with MRMS", ratio => percent(wetter(ratio))],
-      ...scores.thresholds.map(limit => [`Placement score, ${inch(limit)} or more`, share])]
-    : ["Rain", "Snow", "Freezing rain", "Ice pellets"].map(type => [`${type} in the right places`, whole]);
-}
-function drawEach() {
-  const amounts = state.product === "accum", fxx = +el("fxx").value, { valids } = scores.each;
-  const measures = eachMeasures(), pick = measured[state.product], [title, text] = measures[pick];
-  const found = scores.each[amounts ? "amounts" : "types"][state.place] ?? {}, total = amounts && !pick;
-  const series = Object.fromEntries(scored.map(key => {
-    const rows = found[key]?.[fxx] ?? (!amounts && fxx < 6 ? found[key]?.[6] : null) ?? [];
-    return [key, valids.map((_, i) => rows[i]?.[pick] ?? null)];
-  }));
-  el("each-title").textContent = `Each ${fxx}-hour forecast`;
-  el("each-measure").replaceChildren(...measures.map(([label], i) => new Option(label, i)));
-  el("each-measure").value = pick;
-  if (!valids.includes(eachPicked)) eachPicked = valids.at(-1);
-
-  const box = el("each-chart"), width = box.clientWidth, left = 48, height = 200;
-  const from = time(valids[0]), to = Math.max(time(valids.at(-1)), from + 24 * HOUR);
-  const x = ms => left + 8 + (ms - from) / (to - from) * (width - left - 18);
-  // A total can be many times too high, so the axis stops at three times MRMS.
-  const [low, high, gap] = total ? [-100, 200, 100] : [0, 1, 0.25];
-  const scale = value => total ? Math.min(high, wetter(value)) : value;
-  const y = v => 10 + (high - v) / (high - low) * (height - 38);
-  const svg = svgNode("svg", { height, role: "img", "aria-label": `${title}, for each forecast. Use the buttons below to read them.` });
-  for (let v = low; v <= high; v += gap)
-    svg.append(svgNode("line", { x1: left, x2: width, y1: y(v), y2: y(v), stroke: total && v === 0 ? "var(--ink)" : "var(--grid)" }),
-      svgNode("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }, total ? percent(v) : amounts ? v : whole(v)));
-  const cursor = svgNode("line", { y1: 10, y2: height - 28, stroke: "var(--quiet)" });
-  svg.append(cursor);
-  const days = (to - from) / HOUR / 24, every = Math.max(1, Math.ceil(days / (width / 90)));
-  let day = 0;
-  for (let ms = Math.ceil(from / HOUR) * HOUR; ms <= to; ms += HOUR)
-    if (localHour(ms) === 0 && day++ % every === 0)
-      svg.append(svgNode("text", { x: Math.min(x(ms), width - 24), y: height - 8, "text-anchor": "middle" }, monthDay(ms)));
-  for (const key of ["gfs", "hrrr"]) {
-    let path = "", before = null;
-    const dots = [];
-    valids.forEach((valid, i) => {
-      const v = series[key][i], ms = time(valid);
-      if (v == null) return;
-      path += `${before != null && ms - before <= 6 * HOUR ? "L" : "M"}${x(ms)},${y(scale(v))}`;
-      before = ms;
-      dots.push(svgNode("circle", { cx: x(ms), cy: y(scale(v)), r: days > 12 ? 2.5 : 4, fill: `var(--${key})` }));
-    });
-    svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${key})`, "stroke-width": 1.5 }), ...dots);
-  }
-  const point = event => {
-    const at = event.clientX - svg.getBoundingClientRect().left;
-    eachPicked = valids.reduce((a, b) => Math.abs(x(time(b)) - at) < Math.abs(x(time(a)) - at) ? b : a);
-    readEach();
-  };
-  svg.addEventListener("pointermove", point);
-  svg.addEventListener("pointerdown", point);
-  box.replaceChildren(svg);
-
-  readEach = () => {
-    const i = valids.indexOf(eachPicked), at = x(time(eachPicked));
-    cursor.setAttribute("x1", at);
-    cursor.setAttribute("x2", at);
-    const parts = scored.filter(key => series[key].some(v => v != null)).map(key => `${names.source[key]} ${text(series[key][i])}`);
-    document.querySelector("#each-reading span").textContent = `${dayHour(time(eachPicked))}: ${parts.length ? parts.join(", ") : "no scores"}`;
-    el("each-back").disabled = i <= 0;
-    el("each-next").disabled = i === valids.length - 1;
-    el("each-maps").hidden = !plots.some(p => p.view === "past" && p.valid === eachPicked);
-  };
-  readEach();
-
-  const far = value => total ? Math.abs(Math.log(Math.max(value, 1e-6))) : -value;
-  const both = valids.map((_, i) => scored.map(key => series[key][i])).filter(pair => pair.every(v => v != null));
-  const won = [0, 1].map(j => both.filter(pair => far(pair[j]) < far(pair[1 - j])).length);
-  el("each-tally").textContent = (both.length
-    ? `HRRR did better ${won[0]} time${won[0] === 1 ? "" : "s"} and GFS ${won[1]}, of ${both.length} that both have a score for. ` : "")
-    + (amounts ? `Each point scores the last ${Math.min(fxx, 6)} hour${fxx > 1 ? "s" : ""} of a forecast. The scores under a map are for all the hours that it shows.`
-      : "In the right places means: of all stations where a type was reported or forecast, the share where it was both.")
-    + (total ? " Points at the top edge can be higher." : "")
-    + " Times with too little precipitation to judge are left out.";
-}
-let readEach = () => {};
-el("each-measure").addEventListener("change", event => { measured[state.product] = +event.target.value; drawEach(); });
-for (const [id, by] of [["each-back", -1], ["each-next", 1]]) el(id).addEventListener("click", () => {
-  const { valids } = scores.each;
-  eachPicked = valids[valids.indexOf(eachPicked) + by] ?? eachPicked;
-  readEach();
-});
-el("each-maps").addEventListener("click", () => {
-  state.view = "past";
-  wanted = time(eachPicked);
-  listTimes();
-  show();
-  scrollTo(0, 0);
-});
-
-function withRange(score, text) {
-  const range = spread(score, text);
-  return `${text(score?.value)}${range && ` (${range})`}`;
-}
-
-function drawTotals() {
-  const lengths = scoredLengths("amounts"), of = (key, fxx) => scores.amounts[state.place]?.[key]?.[fxx];
-  const panels = [["Total compared with MRMS", sums => sums?.total[0], ratio => percent(wetter(ratio))],
-    ...scores.thresholds.map((limit, i) => [`Placement score, ${inch(limit)} or more`, sums => sums?.placement[i], share])];
-  el("score-panels").replaceChildren(...panels.map(([title]) => { const box = make("div"); box.append(make("h2", title)); return box; }));
-  panels.forEach(([title, score, text], panel) => {
-    const box = el("score-panels").children[panel], width = box.clientWidth, left = 44, height = 170;
-    const scale = value => value == null || panel ? value : wetter(value);
-    const values = scored.flatMap(key => lengths.flatMap(fxx => {
-      const found = score(of(key, fxx));
-      return found?.value == null ? [] : [found.value, found.low, found.high].map(scale);
-    })).filter(v => v != null);
-    if (!values.length) { box.append(make("p", "MRMS has not had enough of this amount yet.")); return; }
-    let low = 0, high = 1, gap = 0.25;
-    if (!panel) {
-      gap = 25;
-      while ((Math.max(0, ...values) - Math.min(0, ...values)) / gap > 4) gap *= 2;
-      // Nothing is drier than -100%.
-      low = Math.max(-100, Math.min(-gap, Math.floor(Math.min(...values) / gap) * gap));
-      high = Math.max(gap, Math.ceil(Math.max(...values) / gap) * gap);
-    }
-    const x = i => left + 12 + i / (lengths.length - 1 || 1) * (width - left - 26);
-    const y = v => 8 + (high - v) / (high - low) * (height - 46);
-    const svg = svgNode("svg", { height, role: "img", "aria-label": `${title}, by forecast length. The numbers are in the table below.` });
-    for (let v = Math.ceil(low / gap) * gap; v <= high + gap / 2; v += gap)
-      svg.append(svgNode("line", { x1: left, x2: width, y1: y(v), y2: y(v), stroke: !panel && v === 0 ? "var(--ink)" : "var(--grid)" }),
-        svgNode("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }, panel ? v : percent(v)));
-    lengths.forEach((fxx, i) => svg.append(svgNode("text", { x: x(i), y: height - 20, "text-anchor": "middle" }, fxx)));
-    svg.append(svgNode("text", { x: (left + width) / 2, y: height - 4, "text-anchor": "middle" }, "forecast length, hours"));
-    for (const key of ["gfs", "hrrr"]) {
-      let path = "", joined = false;
-      const dots = [];
-      lengths.forEach((fxx, i) => {
-        const found = score(of(key, fxx)), v = scale(found?.value), at = x(i) + (key === "gfs" ? 3 : -3);
-        if (v == null || fxx === 6) joined = false;
-        if (v == null) return;
-        path += `${joined ? "L" : "M"}${at},${y(v)}`;
-        joined = true;
-        if (found.low != null) dots.push(svgNode("line", { x1: at, x2: at, y1: y(scale(found.low)), y2: y(scale(found.high)), stroke: `var(--${key})`, "stroke-width": 1.5 }));
-        if (found.better) dots.push(svgNode("circle", { cx: at, cy: y(v), r: 7.5, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5 }));
-        const dot = svgNode("circle", { cx: at, cy: y(v), r: 4, fill: `var(--${key})`, stroke: "var(--bg)", "stroke-width": 1.5 });
-        dot.append(svgNode("title", {}, `${names.source[key]}, ${fxx} hours: ${text(found.value)}${found.low == null ? "" : `, 95% range ${spread(found, text)}`}`));
-        dots.push(dot);
-      });
-      svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${key})`, "stroke-width": 2 }), ...dots);
-    }
-    box.append(svg);
-    if (!panel) box.append(make("p", "Above 0% is too wet, below is too dry."));
-  });
-
-  const table = make("table");
-  const heads = scored.map(key => names.source[key]);
-  table.append(cells(make("tr"), ["Hours", "Times", ...heads.map(name => `${name} total`),
-    ...scores.thresholds.flatMap(limit => [...heads.map(name => `${name} ${limit} in`), "MRMS boxes"])], "th"));
-  for (const fxx of lengths) {
-    const sums = scored.map(key => of(key, fxx)), any = sums.find(Boolean);
-    table.append(cells(make("tr"), [fxx, any.times, ...sums.map(s => withRange(s?.total[0], ratio => percent(wetter(ratio)))),
-      ...scores.thresholds.flatMap((_, i) => [...sums.map(s => withRange(s?.placement[i], share)), any.placement[i].cases])]));
-  }
-  el("score-numbers").replaceChildren(table,
-    make("p", "Times is how many forecasts are added up. MRMS boxes is how often a box of about 15 miles got the amount, over all of them."));
-}
-
-function drawTypes() {
-  const fxx = +el("fxx").value, kinds = ["Dry", "Rain", "Snow", "Freezing rain", "Ice pellets"], order = [1, 2, 3, 4, 0];
-  // As on the maps, the shortest GFS forecast stands in for its type at 1 and 3 hours.
-  const used = Object.fromEntries(scored.map(key => {
-    const found = scores.types[state.place]?.[key] ?? {}, length = !found[fxx] && fxx < 6 ? 6 : fxx;
-    return [key, { length, sums: found[length] }];
-  }));
-  const compare = make("table"), heads = scored.map(key => names.source[key]);
-  compare.className = "types compare";
-  const above = make("tr"), measures = [["Caught", "caught"], ["Right when forecast", "right"]];
-  above.append(make("th", ""), ...measures.map(([label]) => { const head = make("th", label); head.colSpan = 2; return head; }));
-  compare.append(above, cells(make("tr"), ["", ...heads, ...heads], "th"));
-  const rows = [1, 2, 3, 4].map(type => [kinds[type], name => name, type - 1]);
-  const steady = scored.some(key => used[key].sums?.steady_times);
-  if (steady) rows.splice(1, 0, ["Rain, not very light", name => `steady_${name}`, 0]);
-  for (const [label, field, i] of rows) {
-    const line = make("tr");
-    line.append(make("th", label));
-    for (const [, name] of measures) for (const key of scored) {
-      const { length, sums } = used[key], score = sums?.[field(name)]?.[i], cell = make("td", whole(score?.value));
-      if (score?.low != null) cell.append(make("small", `${Math.round(score.low * 100)}–${Math.round(score.high * 100)}`));
-      if (score?.better && length === fxx) cell.className = "right";
-      line.append(cell);
-    }
-    compare.append(line);
-  }
-  const parts = scored.flatMap(key => {
-    const { length, sums } = used[key];
-    const title = make("h2", `${names.source[key]} ${length}-hour forecast`);
-    if (!sums) return [title, make("p", `${names.source[key]} forecasts stop before then.`)];
-    const table = make("table");
-    table.className = "types";
-    table.append(cells(make("tr"), ["Reported", "Rain", "Snow", "Frz.", "Ice", "Dry", "Reports"], "th"));
-    for (const row of order) {
-      const total = sums.counts[row].reduce((a, b) => a + b, 0), line = make("tr");
-      line.append(make("th", kinds[row]));
-      for (const column of order) {
-        const part = total >= scores.least.cases ? sums.counts[row][column] / total * 100 : null;
-        const cell = make("td", part == null ? "–" : part > 0 && part < 1 ? "<1%" : `${Math.round(part)}%`);
-        if (row === column) cell.className = "right";
-        if (part) cell.style.setProperty("--share", `${part * 0.5}%`);
-        line.append(cell);
-      }
-      line.append(make("th", total.toLocaleString("en-US")));
-      table.append(line);
-    }
-    return [title, table, make("p", `Added up over ${sums.times} times.`)];
-  });
-  el("score-types").replaceChildren(
-    make("h2", "How the models compare"), compare,
-    make("p", "Caught is the share of reports of a type that the model had. Right when forecast is the share of its forecasts of a type that a station reported. A model that has rain everywhere catches it all, so look at both."),
-    make("p", "Small numbers are the 95% range. An outline marks a model that is better than the other by more than chance would explain, on the same days."),
-    make("p", "Models have precipitation in many places where it is too light for a station to report, so the second share looks low for both."),
-    ...(steady ? [make("p", `Rain, not very light, leaves out model rain under ${scores.steady_rate} mm per hour at that time. That raises the second share but misses more reports. It has been scored since December 26, 2026, so it can rest on fewer times: ${scored.filter(key => used[key].sums).map(key => `${used[key].sums.steady_times} of ${used[key].sums.times} for ${names.source[key]}`).join(" and ")}.`)] : []),
-    make("p", "Each row shows what the model said where stations reported that type. The outlined boxes are where it was right. Frz. is freezing rain and Ice is ice pellets."),
-    ...parts,
-    make("p", `A mix counts as one type, in this order: freezing rain, ice pellets, snow, rain. The last row shows how often the model had precipitation at a dry station. There are no percentages for fewer than ${scores.least.cases} reports.`),
-    ...(fxx < 6 ? [make("p", "GFS only starts every 6 hours, so its 6-hour forecast is shown.")] : []));
-}
-
-// The airport's charts share one time axis, and one reading for the time pointed at.
-const lines = { observed: "Observed", hrrr: "HRRR", gfs: "GFS" };
-const compass = degrees => degrees == null ? "" : ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(degrees / 45) % 8];
-const wind = row => row?.wind == null ? "–" : row.wind < 1 ? "calm"
-  : `${compass(row.dir)} ${Math.round(row.wind)}${row.gust > row.wind + 3 ? `, gust ${Math.round(row.gust)}` : ""}`.trim();
-const degrees = row => row?.temp == null ? "–" : `${Math.round(row.temp)}°F`;
-const inches = value => value == null ? "–" : value > 0 && value < 0.01 ? "<0.01 in" : `${value.toFixed(2)} in`;
-let start, end, now, picked;
-if (airport) {
-  now = airport.now * 1000; start = now - 24 * HOUR; end = now + 48 * HOUR; picked = Math.round(now / HOUR) * HOUR;
-  for (const rows of Object.values(airport.series)) for (const row of rows) row.ms = row.time * 1000;
-}
-const inRange = key => airport.series[key].filter(row => row.ms >= start - HOUR && row.ms <= end);
-function at(key, ms, field = "temp") {
-  const reach = key === "observed" && field !== "precip" ? 0.6 : 0.51;
-  return inRange(key).filter(row => row[field] != null && Math.abs(row.ms - ms) <= reach * HOUR)
-    .reduce((a, b) => !a || Math.abs(b.ms - ms) < Math.abs(a.ms - ms) ? b : a, null);
-}
-function read() {
-  const table = document.createElement("table");
-  table.append(cells(document.createElement("tr"), [dayHour(picked), "Temp", "Wind, mph", "Precip"], "th"));
-  for (const key of Object.keys(lines)) table.append(cells(document.createElement("tr"),
-    [lines[key], degrees(at(key, picked)), wind(at(key, picked, "wind")), inches(at(key, picked, "precip")?.precip)]));
-  el("reading").replaceChildren(table);
-}
-
-// The night is 6 PM to 9 AM and the day 9 AM to 6 PM, Mountain time. In its last 3 hours, the next one is shown.
-const nights = { ends: 9, hours: 15 }, days = { ends: 18, hours: 9 };
-function extreme(key, { ends, hours }, better) {
-  let end = Math.ceil(now / HOUR) * HOUR + 3 * HOUR;
-  while (+mountainHour(end) !== ends) end += HOUR;
-  return airport.series[key].filter(row => row.temp != null && row.ms > now && row.ms >= end - hours * HOUR && row.ms <= end)
-    .reduce((a, b) => !a || better(b.temp, a.temp) ? b : a, null);
-}
-const predicted = (period, better) => ["hrrr", "gfs"].map(key => {
-  const row = extreme(key, period, better);
-  return `${lines[key]} ${degrees(row)}${row ? ` (${shortHour(row.ms)})` : ""}`;
-}).join(", ");
-
-function drawAirport() {
-  const observed = airport.series.observed, last = observed.at(-1);
-  el("airport-name").textContent = `${airport.name.split("/")[0]} airport (${airport.station})`;
-  el("latest").textContent = last ? `${degrees(last)}, wind ${wind(last)}${last.wind >= 1 ? " mph" : ""}. Reported ${dayMinute(last.ms)}.` : "There are no recent reports.";
-  el("low").textContent = `Overnight low predicted: ${predicted(nights, (a, b) => a < b)}.`;
-  el("high").textContent = `Daytime high predicted: ${predicted(days, (a, b) => a > b)}.`;
-  const runs = key => !airport.runs[key].length ? "" : airport.runs[key].map(run => String(new Date(run * 1000).getUTCHours()).padStart(2, "0")).join(" and ")
-    + (airport.runs[key].length > 1 ? " UTC runs" : " UTC run");
-  el("runs").textContent = `Updated ${dayMinute(now)}. ${["hrrr", "gfs"].map(key =>
-    runs(key) ? `${lines[key]} is from the ${runs(key)}.` : `${lines[key]} has no complete recent run.`).join(" ")}`;
-  // HRRR ends before GFS, so both are added up to where the first one ends.
-  const ends = ["hrrr", "gfs"].flatMap(key => inRange(key).at(-1)?.ms ?? []), until = Math.min(end, ...ends);
-  const total = key => inRange(key).filter(row => row.ms > now && row.ms <= until).reduce((sum, row) => sum + row.precip, 0);
-  el("legend").replaceChildren(...Object.keys(lines).map(key => {
-    const span = make("span", key === "observed" ? "Observed" : !airport.runs[key].length ? `${lines[key]}: no recent run` : `${lines[key]}: ${inches(total(key))} over ${Math.round((until - now) / HOUR)} hours`);
-    span.style.setProperty("--c", `var(--${key})`);
-    return span;
-  }));
-  document.documentElement.style.setProperty("--top", `${document.querySelector("header").offsetHeight}px`);
-  read();
-
-  const width = el("charts").clientWidth, left = 34, height = 150;
-  const x = ms => left + (ms - start) / (end - start) * (width - left - 4);
-  const panels = [
-    ["Temperature, °F", ["temp"], 10], ["Wind, mph (dashed: gusts)", ["wind", "gust"], 10],
-    ["Precipitation in each hour, inches", ["precip"], 0.05],
-  ];
-  el("charts").replaceChildren(...panels.flatMap(([title, fields, unit]) => {
-    const values = Object.keys(lines).flatMap(key => inRange(key).flatMap(row => fields.map(f => row[f]))).filter(v => v != null);
-    const isTemp = fields[0] === "temp";
-    const low = isTemp ? Math.floor(Math.min(...values) / unit) * unit : 0;
-    let high = Math.max(low + unit * 2, Math.ceil(Math.max(...values) / unit) * unit);
-    let gap = unit;
-    while ((high - low) / gap > 5) gap *= 2;
-    high = low + Math.ceil((high - low) / gap) * gap;
-    const y = v => 8 + (high - v) / (high - low) * (height - 30);
-    const svg = svgNode("svg", { height, role: "img", "aria-label": `${title}. The numbers are in the table below.` });
-    for (let v = low; v <= high + gap / 2; v += gap) {
-      svg.append(svgNode("line", { x1: left, x2: width, y1: y(v), y2: y(v), stroke: "var(--grid)" }),
-        svgNode("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }, unit < 1 ? v.toFixed(gap < 0.1 ? 2 : 1) : v));
-    }
-    for (let ms = Math.ceil(start / HOUR) * HOUR; ms < end; ms += HOUR) {
-      if (localHour(ms) === 0) svg.append(svgNode("line", { x1: x(ms), x2: x(ms), y1: 8, y2: height - 22, stroke: "var(--line)" }));
-      if (localHour(ms) === 12) svg.append(svgNode("text", { x: x(ms), y: height - 6, "text-anchor": "middle" }, format({ weekday: "short" })(ms) + (width > 600 ? " noon" : "")));
-    }
-    svg.append(svgNode("line", { x1: x(now), x2: x(now), y1: 8, y2: height - 22, stroke: "var(--ink)", "stroke-dasharray": "3 3" }),
-      svgNode("text", { x: x(now) + 4, y: 18 }, "now"));
-    for (const key of ["gfs", "hrrr", "observed"]) for (const field of fields) {
-      let path = "", before = null;
-      for (const row of inRange(key)) {
-        // Gusts are only reported when there are some.
-        const value = row[field];
-        if (value == null) { if (field === "gust" || (field === "precip" && key !== "observed")) before = null; continue; }
-        if (field === "precip") path += `M${x(Math.max(start, row.ms - HOUR))},${y(value)}H${x(row.ms)}` + (before ? `M${x(row.ms - HOUR)},${y(before.precip)}V${y(value)}` : "");
-        else if (row.ms >= start) path += `${before && row.ms - before.ms < 2.1 * HOUR ? "L" : "M"}${x(row.ms)},${y(value)}`;
-        before = row.ms >= start ? row : null;
-      }
-      svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${key})`, "stroke-linejoin": "round",
-        "stroke-linecap": "round", "stroke-width": field === "gust" ? 1.5 : 2, "stroke-dasharray": field === "gust" ? "4 4" : "none" }));
-    }
-    const cursor = svgNode("line", { class: "cursor", x1: x(picked), x2: x(picked), y1: 8, y2: height - 22, stroke: "var(--quiet)" });
-    svg.append(cursor);
-    const point = event => {
-      const ms = start + (event.clientX - svg.getBoundingClientRect().left - left) / (width - left - 4) * (end - start);
-      picked = Math.round(Math.min(end, Math.max(start, ms)) / HOUR) * HOUR;
-      for (const node of document.querySelectorAll(".cursor")) { node.setAttribute("x1", x(picked)); node.setAttribute("x2", x(picked)); }
-      read();
-    };
-    svg.addEventListener("pointermove", point);
-    svg.addEventListener("pointerdown", point);
-    return [make("h2", title), svg];
-  }));
-
-  const table = document.createElement("table"), heads = document.createElement("tr");
-  cells(heads, ["Time", ...Object.values(lines).flatMap(name => [`${name} temp`, "wind, mph", "1-h precip"])], "th");
-  table.append(heads);
-  for (let ms = Math.ceil(start / HOUR / 3) * HOUR * 3; ms <= end; ms += 3 * HOUR)
-    table.append(cells(document.createElement("tr"), [dayHour(ms), ...Object.keys(lines).flatMap(key =>
-      [degrees(at(key, ms)), wind(at(key, ms, "wind")), inches(at(key, ms, "precip")?.precip)])]));
-  document.querySelector("#values div").replaceChildren(table);
-}
-addEventListener("resize", () => {
-  if (state.view === "airport") drawAirport();
-  if (state.view === "scores") drawScores();
-  // Phones also call it a resize when their address bar hides.
-  if (el("profile")?.querySelector(".pair") && innerWidth !== shownWidth) show();
-  shownWidth = innerWidth;
-});
-let shownWidth = innerWidth;
-
-if (state.view !== "airport") {
-  if (state.view !== "scores") wanted = openingTime();
-  listTimes();
-  // Go back to the same map if the page was reloaded a moment ago.
-  if (before && Date.now() - before.at < 15 * 60e3 && before.view === state.view) {
-    if ([...el("fxx").options].some(option => option.value === before.fxx)) el("fxx").value = before.fxx;
-    wanted = before.wanted ?? wanted;
-    listTimes();
-  }
-}
+el("fxx").replaceChildren(...lengths.map(v => new Option(`${v}-hour forecast`, v)));
+el("fxx").value = lengths.includes(+before?.fxx) ? before.fxx : lengths.includes(24) ? 24 : lengths[0];
+listTimes();
 show();
 }
 </script>

@@ -6,24 +6,15 @@ import io
 import json
 import re
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from pathlib import Path
 
-from wx_models import scores
-from wx_models.clock import MOUNTAIN
 from wx_models.files import save
 
 WORKERS = 4
-OVERLAYS = ("clouds", "dry", "pressure", "freezing", "fronts")
+OVERLAYS = ("clouds", "dry", "pressure", "freezing")
 EXTRAS = ("dry", "pressure", "freezing")  # off until they are switched on
-PLOT_NAME = re.compile(r"(ptype|accum)_([a-z]+)_(\d{8}_\d{2})z_f(\d+)(?:_(colorado))?\.png")
-# Past maps are bundled by forecast length in hours, so a phone loads about 1 MB at a time.
-LENGTHS = {"short": 12, "medium": 48, "long": 1000}
-
-
-def _read_json(path: Path) -> dict | None:
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+PLOT_NAME = re.compile(r"(ptype|accum)_([a-z]+)_(\d{8}_\d{2})z_f(\d+)\.png")
 
 
 def _plots(output: Path) -> list[dict]:
@@ -34,7 +25,6 @@ def _plots(output: Path) -> list[dict]:
             "source": match[2],
             "valid": match[3],
             "fxx": int(match[4]),
-            "region": match[5] or "us",
             "overlays": {
                 name: overlay.name
                 for name in OVERLAYS
@@ -46,46 +36,25 @@ def _plots(output: Path) -> list[dict]:
     ]
 
 
-def _write_page(
-    output: Path,
-    page: Path,
-    plots: list[dict],
-    bundles: dict[str, str],
-    profiles: dict[str, dict[str, str]] | None = None,
-) -> Path:
-    # The newest, in case another airport was charted before.
-    series = max(output.glob("series_*.json"), key=lambda path: path.stat().st_mtime, default=None)
+def _write_page(page: Path, plots: list[dict], bundles: dict[str, str]) -> Path:
+    if not plots:
+        raise FileNotFoundError("There are no plots. Run 'wx-models plot' first.")
     text = (files("wx_models") / "viewer.html").read_text(encoding="utf-8")
-    for name, value in {
-        "__PLOTS__": plots,
-        "__BUNDLES__": bundles,
-        "__PROFILES__": profiles or {},
-        "__FORECAST__": _read_json(output / "forecast.json"),
-        "__SERIES__": series and _read_json(series),
-        "__SCORES__": scores.summarize(output / scores.FILE),
-        "__CARDS__": scores.cards(output / scores.MAPS_FILE),
-    }.items():
-        text = text.replace(name, json.dumps(value, separators=(",", ":")).replace("</", "<\\/"))
+    for name, value in {"__PLOTS__": plots, "__BUNDLES__": bundles}.items():
+        text = text.replace(name, json.dumps(value, separators=(",", ":")))
     page.write_text(text, encoding="utf-8")
     return page
 
 
 def build_page(output: Path) -> Path:
     """Write index.html listing every plot in *output*, and the overlays that fit it."""
-    plots = _plots(output)
-    if not plots:
-        raise FileNotFoundError(f"No plots in {output}. Run 'wx-models plot' first.")
-    return _write_page(output, output / "index.html", plots, {})
+    return _write_page(output / "index.html", _plots(output), {})
 
 
-def _bundle_name(plot: dict, run: str | None) -> str:
-    """Name the bundle for a map: one day of a forecast, or one valid time in the past."""
-    valid = datetime.strptime(plot["valid"], "%Y%m%d_%H").replace(tzinfo=timezone.utc)
-    kind = f"{plot['region']}_{plot['product']}"
-    if f"{valid - timedelta(hours=plot['fxx']):%Y%m%d_%H}" == run:
-        return f"ahead_{kind}_{valid.astimezone(MOUNTAIN):%Y%m%d}"
-    length = next(name for name, most in LENGTHS.items() if plot["fxx"] <= most)
-    return f"past_{kind}_{plot['valid']}_{length}"
+def _bundle_name(plot: dict) -> str:
+    """Name the bundle for a map. Each holds about 1 MB, which a phone loads quickly."""
+    length = "analysis" if plot["fxx"] == 0 else "short" if plot["fxx"] <= 15 else "long"
+    return f"{plot['product']}_{plot['valid']}_{length}"
 
 
 def _webp(path: Path) -> bytes:
@@ -107,7 +76,7 @@ def pack(images: dict[str, bytes]) -> bytes:
     """Put images in one file: the size of a JSON index (4 bytes), the index, the images.
 
     The index gives where each image starts after it, and its size. Images that are the same,
-    such as the fronts for each forecast length, are only stored once.
+    such as the dry stations for each forecast length, are only stored once.
     """
     index, places, body = {}, {}, b""
     for name, image in images.items():
@@ -119,11 +88,6 @@ def pack(images: dict[str, bytes]) -> bytes:
     return len(head).to_bytes(4, "little") + head + body
 
 
-def read_index(path: Path) -> dict[str, list[int]]:
-    with path.open("rb") as file:
-        return json.loads(file.read(int.from_bytes(file.read(4), "little")))
-
-
 def _write_bundle(path: Path, images: list[Path]) -> None:
     save(path, pack({image.name: _webp(image) for image in images}))
 
@@ -133,10 +97,9 @@ def build_site(output: Path, site: Path) -> Path:
 
     What is off at first is kept apart, as it is only needed once it is switched on.
     """
-    forecast = _read_json(output / "forecast.json") or {}
     plots, contents = _plots(output), {}
     for plot in plots:
-        name = _bundle_name(plot, forecast.get("run"))
+        name = _bundle_name(plot)
         contents.setdefault(name, []).append(plot["file"])
         for overlay, file in plot["overlays"].items():
             bundle = f"{name}_extras" if overlay in EXTRAS else name
@@ -144,27 +107,10 @@ def build_site(output: Path, site: Path) -> Path:
 
     site.mkdir(parents=True, exist_ok=True)
     for path in site.glob("*.bin"):
-        if path.stem not in contents:
-            path.unlink()
-    old = {}
-    for name, images in contents.items():
-        path = site / f"{name}.bin"
-        newest = max((output / image).stat().st_mtime for image in images)
-        fresh = path.exists() and path.stat().st_mtime >= newest
-        if not (fresh and list(read_index(path)) == images):
-            old[path] = [output / image for image in images]
+        path.unlink()
     with ProcessPoolExecutor(WORKERS) as pool:
-        list(pool.map(_write_bundle, old, old.values()))
+        paths = [site / f"{name}.bin" for name in contents]
+        images = [[output / file for file in found] for found in contents.values()]
+        list(pool.map(_write_bundle, paths, images))
     bundles = {image: name for name, images in contents.items() for image in images}
-
-    profiles = {path.name: path for path in sorted(output.glob("profiles_*.json"))}
-    for path in site.glob("profiles_*.json"):
-        if path.name not in profiles:
-            path.unlink()
-    for name, path in profiles.items():
-        save(site / name, path.read_bytes())
-    by_time = {}
-    for name in profiles:
-        valid, _, fxx = Path(name).stem.removeprefix("profiles_").partition("_f")
-        by_time.setdefault(valid, {})[fxx] = name
-    return _write_page(output, site / "index.html", plots, bundles, by_time)
+    return _write_page(site / "index.html", plots, bundles)

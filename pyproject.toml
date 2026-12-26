@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wx-models"
 version = "0.1.0"
-description = "Download, plot and view precipitation from weather models and observations"
+description = "Download, plot and view precipitation of the storm of January 25-26, 2026"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -16,10 +16,10 @@ dependencies = [
   "h5netcdf>=1.3",
   "h5py>=3.10",
   "matplotlib>=3.8",
-  "metpy>=1.6",
   "numpy>=1.26",
   "pandas>=2.1",
   "pillow>=10",
+  "pyproj>=3.4",
   "requests>=2.31",
   "scipy>=1.12",
   "tzdata; sys_platform == 'win32'",
@@ -36,7 +36,7 @@ wx-models = "wx_models.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-wx_models = ["viewer.html", "balloon_sites.csv"]
+wx_models = ["viewer.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

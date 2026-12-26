@@ -4,7 +4,16 @@ from datetime import datetime, timezone
 import numpy as np
 import pytest
 
-from wx_models.mrms import coarsen, download_accum, file_url, pieces, read_accum
+from wx_models.mrms import (
+    coarsen,
+    download_accum,
+    download_ptype,
+    file_url,
+    pieces,
+    ptype_url,
+    read_accum,
+    read_ptype,
+)
 
 VALID = datetime(2026, 2, 28, 19, tzinfo=timezone.utc)
 
@@ -35,3 +44,23 @@ def test_read_adds_pieces_and_keeps_gaps(tmp_path, write_grib):
     assert lons == pytest.approx([-99.985, -99.945])
     assert precip[0, 0] == pytest.approx(3, rel=1e-3)
     assert np.isnan(precip[0, 1])
+
+
+def test_type_is_what_most_of_a_block_has(tmp_path, requests_mock, write_grib):
+    requests_mock.get(ptype_url(VALID), content=gzip.compress(b"GRIB"))
+    path = download_ptype(VALID, tmp_path)
+    assert path.read_bytes() == b"GRIB"
+
+    lats, lons = 40 - np.arange(4) / 100, 260 + np.arange(20) / 100
+    flag = np.zeros((4, 20))
+    flag[:, 0:4] = 3  # snow
+    flag[:, 4:8] = [3, 1, 6, 10]  # mostly kinds of rain
+    flag[:, 8] = 3  # a quarter is not enough
+    flag[:, 12:16] = -3  # no coverage
+    flag[:, 16:18] = 91
+    write_grib(path, {"tp": flag}, lats, lons)
+    lats, lons, flags = read_ptype(VALID, tmp_path)
+    assert lats.shape == lons.shape == (1, 5)
+    assert flags["Snow"].tolist() == [[True, False, False, False, False]]
+    assert flags["Rain"].tolist() == [[False, True, False, False, True]]
+    assert not flags["Freezing Rain"].any() and not flags["Ice Pellets"].any()

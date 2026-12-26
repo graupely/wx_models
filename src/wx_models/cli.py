@@ -1,20 +1,27 @@
-"""Download, plot and view precipitation from HRRR, GFS, MRMS and ASOS, with WPC fronts."""
+"""Download, plot and view precipitation of the storm of January 25-26, 2026."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 import webbrowser
-from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable, Iterable
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from wx_models import asos, models, mrms, satellite, wpc
+from wx_models import asos, models, mrms, satellite
 
 PRODUCTS = ("ptype", "accum")
-MAX_WORKERS = 4
+DOWNLOAD_WORKERS = 8
+PLOT_WORKERS = 4
+# The two days in every time zone of the lower 48 states, in UTC.
+START = datetime(2026, 1, 25, tzinfo=timezone.utc)
+CASE = [START + timedelta(hours=hours) for hours in range(0, 55, 3)]
+LENGTHS = (6, 12, 24, 48)
+# product, source, valid time, forecast length (0 for the type that MRMS analyzed)
+Map = tuple[str, str, datetime, int]
 
 
 def parse_time(text: str) -> datetime:
@@ -30,47 +37,24 @@ def parse_count(text: str) -> int:
     return int(text)
 
 
-def observed_until() -> datetime:
-    """Return the latest time that an MRMS analysis should be available for."""
-    return datetime.now(timezone.utc) - timedelta(hours=1, minutes=15)
+def maps(args: argparse.Namespace) -> list[Map]:
+    """List the maps to make.
 
-
-def latest_valid(ready: datetime) -> datetime:
-    """Return the last 00, 06, 12 or 18 UTC before *ready*.
-
-    Both models have forecasts of 6, 12, 18 hours and so on for those times.
+    Where no run has exactly the wanted length, the next longer forecast is used. A total is
+    still named by the hours it covers, and a type by the length of its forecast. Times that a
+    model has no forecast of that length for are left out.
     """
-    return ready.replace(hour=ready.hour // 6 * 6, minute=0, second=0, microsecond=0)
-
-
-def targets(args: argparse.Namespace) -> list[tuple[datetime, int]]:
-    """List the valid time and forecast length pairs that were asked for."""
-    if args.run:
-        return [(run + timedelta(hours=fxx), fxx) for run in args.run for fxx in args.fxx]
-    valid_times = args.valid or [latest_valid(observed_until())]
-    return [(valid, fxx) for valid in valid_times for fxx in args.fxx]
-
-
-def forecasts(args: argparse.Namespace, product: str) -> list[tuple[str, datetime, int]]:
-    """List the model forecasts that exist for those pairs."""
-    result = []
-    if product not in args.product:
-        return result
-    for valid, fxx in targets(args):
-        for model in args.model:
-            # A total can also come from the end of a longer forecast.
-            length = models.lead(model, valid, fxx) if product == "accum" else fxx
-            if length and models.MODELS[model].has(valid, length):
-                result.append((model, valid, fxx))
-            else:
-                name = models.MODELS[model].name
-                print(f"No {name} {fxx}-hour {product} forecast for {valid:%Y-%m-%d %H} UTC")
-    return result
-
-
-def observed(args: argparse.Namespace) -> list[tuple[datetime, int]]:
-    """List the pairs that are far enough in the past to have observations."""
-    return [(valid, fxx) for valid, fxx in targets(args) if valid <= observed_until()]
+    found = []
+    for valid in args.valid:
+        for fxx in args.fxx:
+            leads = {name: models.lead(name, valid, fxx) for name in models.MODELS}
+            if not all(leads.values()):
+                continue
+            found += [("ptype", name, valid, length) for name, length in leads.items()]
+            found += [("accum", source, valid, fxx) for source in ("mrms", *leads)]
+        found.append(("ptype", "mrms", valid, 0))
+    # Several lengths can share a map of types.
+    return [item for item in dict.fromkeys(found) if item[0] in args.product]
 
 
 def attempt(job: Callable[[], object]) -> bool:
@@ -84,48 +68,51 @@ def attempt(job: Callable[[], object]) -> bool:
     return True
 
 
-def download(args: argparse.Namespace) -> bool:
-    jobs = []
-    for forecast in forecasts(args, "accum"):
-        model, valid, _ = forecast
-        jobs.append(partial(models.download_accum, *forecast, args.data))
-        jobs.append(
-            partial(models.download_clouds, model, valid, models.lead(*forecast), args.data)
-        )
-    for forecast in forecasts(args, "ptype"):
-        jobs.append(partial(models.download_ptype, *forecast, args.data))
-        jobs.append(partial(models.download_weather, *forecast, args.data))
-    if "accum" in args.product:
-        jobs += [partial(mrms.download_accum, *pair, args.data) for pair in observed(args)]
-    failed = [job for job in jobs if not attempt(job)]
+def downloads(wanted: Iterable[Map], data: Path) -> list[Callable[[], object]]:
+    """List the downloads that some maps need, each once."""
+    jobs = {}
+    for product, source, valid, fxx in wanted:
+        if product == "ptype" and source == "mrms":
+            jobs["ptype", valid] = partial(mrms.download_ptype, valid, data)
+        elif product == "ptype":
+            for get in (models.download_ptype, models.download_weather):
+                jobs[get, source, valid, fxx] = partial(get, source, valid, fxx, data)
+        elif source == "mrms":
+            jobs["accum", valid, fxx] = partial(mrms.download_accum, valid, fxx, data)
+            jobs["clouds", valid] = partial(satellite.download, valid, data)
+        else:
+            length = models.lead(source, valid, fxx)
+            jobs["accum", source, valid, fxx] = partial(
+                models.download_accum, source, valid, fxx, data
+            )
+            jobs["clouds", source, valid, length] = partial(
+                models.download_clouds, source, valid, length, data
+            )
+    return list(jobs.values())
 
-    # Maps can do without stations, clouds and fronts, so these do not count as failures.
-    past = sorted({valid for valid, _ in observed(args)})
-    if "ptype" in args.product:
-        for valid in past:
-            if not attempt(partial(asos.download, valid, args.data)):
-                print(f"Maps for {valid:%Y-%m-%d %H} UTC will not show stations", file=sys.stderr)
-    if "accum" in args.product:
-        for valid in past:
-            if not attempt(partial(satellite.download, valid, args.data)):
-                print(f"Maps for {valid:%Y-%m-%d %H} UTC will not show clouds", file=sys.stderr)
-    for valid in past:
-        if not attempt(partial(wpc.download, valid, args.data)):
-            print(f"Maps for {valid:%Y-%m-%d %H} UTC will not show fronts", file=sys.stderr)
-    return not failed
+
+def download(args: argparse.Namespace) -> bool:
+    wanted = maps(args)
+    with ThreadPoolExecutor(DOWNLOAD_WORKERS) as pool:
+        done = list(pool.map(attempt, downloads(wanted, args.data)))
+    # One at a time, as each asks for about 2,000 files at once.
+    for valid in sorted({valid for product, _, valid, _ in wanted if product == "ptype"}):
+        done.append(attempt(partial(asos.download, valid, args.data)))
+    return all(done)
 
 
 def plot(args: argparse.Namespace) -> bool:
-    from wx_models.plot import plot_accum, plot_ptype
+    from wx_models.plot import download_borders, plot_accum, plot_ptype
 
-    jobs = [(plot_ptype, *forecast) for forecast in forecasts(args, "ptype")]
-    jobs += [(plot_accum, *forecast) for forecast in forecasts(args, "accum")]
-    if "accum" in args.product:
-        jobs += [(plot_accum, "mrms", valid, fxx) for valid, fxx in observed(args)]
-    with ProcessPoolExecutor(MAX_WORKERS) as pool:
-        futures = [pool.submit(*job, args.data, args.output) for job in jobs]
-        failed = [future for future in futures if not attempt(future.result)]
-    return not failed
+    download_borders()
+    draw = {"ptype": plot_ptype, "accum": plot_accum}
+    with ProcessPoolExecutor(PLOT_WORKERS) as pool:
+        futures = [
+            pool.submit(draw[product], *rest, args.data, args.output)
+            for product, *rest in maps(args)
+        ]
+        done = [attempt(future.result) for future in futures]
+    return all(done)
 
 
 def view(args: argparse.Namespace) -> bool:
@@ -137,16 +124,11 @@ def view(args: argparse.Namespace) -> bool:
     return True
 
 
-def refresh(args: argparse.Namespace) -> bool:
-    from wx_models.refresh import refresh as update
-    from wx_models.refresh import refresh_chart, remove_downloads
+def site(args: argparse.Namespace) -> bool:
     from wx_models.view import build_site
 
-    done = (refresh_chart if args.chart else update)(args.data, args.output, args.station)
     print(build_site(args.output, args.site).resolve())
-    if args.keep_days is not None:
-        print(f"Deleted {remove_downloads(args.data, args.keep_days)} old downloads")
-    return done
+    return True
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -154,15 +136,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(required=True)
 
     times = argparse.ArgumentParser(add_help=False)
-    start = times.add_mutually_exclusive_group()
-    start.add_argument("--valid", type=parse_time, nargs="+", metavar="YYYY-MM-DDTHH",
-                       help="valid times in UTC (default: the latest 00, 06, 12 or 18 UTC)")
-    start.add_argument("--run", type=parse_time, nargs="+", metavar="YYYY-MM-DDTHH",
-                       help="model start times in UTC, instead of valid times")
-    times.add_argument("--fxx", type=parse_count, nargs="+", default=[6, 12, 24, 48], metavar="HOURS",
+    times.add_argument("--valid", type=parse_time, nargs="+", default=CASE,
+                       metavar="YYYY-MM-DDTHH",
+                       help="valid times in UTC (default: every 3 hours of the storm)")
+    times.add_argument("--fxx", type=parse_count, nargs="+", default=LENGTHS, metavar="HOURS",
                        help="forecast lengths, also the accumulation period (default: 6 12 24 48)")
-    times.add_argument("--model", nargs="+", default=list(models.MODELS), choices=models.MODELS,
-                       help="default: all")
     times.add_argument("--product", nargs="+", default=PRODUCTS, choices=PRODUCTS,
                        help="default: both")
     times.add_argument("--data", type=Path, default=Path("data"))
@@ -175,18 +153,9 @@ def build_parser() -> argparse.ArgumentParser:
         command=plot)
     commands.add_parser("view", parents=[output], help="browse the maps").set_defaults(
         command=view)
-    keep = commands.add_parser(
-        "refresh",
-        parents=[output],
-        help="map the last day and the days ahead, chart an airport, and build a web page",
-    )
-    keep.add_argument("--data", type=Path, default=Path("data"))
-    keep.add_argument("--site", type=Path, default=Path("site"))
-    keep.add_argument("--station", default="KLMO", help="airport to chart (default: KLMO)")
-    keep.add_argument("--chart", action="store_true", help="only update the airport's chart")
-    keep.add_argument("--keep-days", type=parse_count, metavar="DAYS",
-                      help="delete downloads saved longer ago than this (default: keep them all)")
-    keep.set_defaults(command=refresh)
+    pack = commands.add_parser("site", parents=[output], help="build the page for the web")
+    pack.add_argument("--site", type=Path, default=Path("site"))
+    pack.set_defaults(command=site)
     return parser
 
 
