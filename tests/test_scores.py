@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from wx_models import scores
@@ -123,6 +124,38 @@ def test_summary_of_types(tmp_path):
     assert found["hrrr"][6]["counts"][1][1] == 14
     found = summarize(tmp_path, [types("hrrr", 0, 8)])["types"]["us"]
     assert found["hrrr"][6]["caught"][0]["value"] is None  # only 10 reports
+
+
+def steady(model, hours_ago, right, forecast):
+    rain = {"right": right, "forecast": forecast, "reported": 20}
+    return {**types(model, hours_ago, 15, 20), "steady_rain": rain}
+
+
+def test_steady_rain_is_scored_beside_all_rain(tmp_path):
+    rows = [steady("hrrr", 0, 12, 24), steady("gfs", 0, 10, 40), types("hrrr", 6, 15, 20)]
+    rows += [steady("hrrr", 12, 20, 20), types("gfs", 12, 15, 20), types("gfs", 6, 15, 20)]
+    found = summarize(tmp_path, rows)["types"]["us"]
+    hrrr, gfs = found["hrrr"][6], found["gfs"][6]
+    # The older ones lack it, and HRRR gets no credit for a time that GFS was scored without it.
+    assert (hrrr["times"], hrrr["steady_times"], gfs["steady_times"]) == (3, 1, 1)
+    assert (hrrr["steady_caught"][0]["value"], hrrr["steady_right"][0]["value"]) == (0.6, 0.5)
+    assert (gfs["steady_caught"][0]["value"], gfs["steady_right"][0]["value"]) == (0.5, 0.25)
+    assert hrrr["caught"][0]["value"] == 0.75
+
+
+def test_very_light_rain_is_left_out():
+    lats, lons = np.meshgrid([40.0, 41.0], [-105.0, -104.0], indexing="ij")
+    flags = {name: np.zeros((2, 2), dtype=bool) for name in scores.models.PTYPE_FIELDS}
+    flags["Rain"][:] = True
+    flags["Snow"][1, 1] = True  # a mix counts as snow
+    rain, dry = frozenset({"Rain"}), frozenset()
+    stations = pd.DataFrame(
+        {"lat": lats.ravel(), "lon": lons.ravel(), "types": [rain, rain, dry, dry]}
+    )
+    rate = np.array([[0.3, 0.1], [0.25, 5]])
+    found = scores.score_steady_rain(flags, rate, scores.GridMatcher(lats, lons), stations)
+    assert found == {"right": 1, "forecast": 2, "reported": 2}
+    assert flags["Rain"].all()  # the other scores still use it
 
 
 def test_scores_of_single_forecasts(tmp_path):

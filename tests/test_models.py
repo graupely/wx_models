@@ -133,6 +133,18 @@ def test_read_ptype_keeps_each_flag_apart(tmp_path, write_grib):
     assert not result["Ice Pellets"].any()
 
 
+def test_intensity_is_at_the_valid_time_and_in_mm_per_hour(tmp_path, requests_mock, write_grib):
+    url = MODELS["gfs"].url.format(run=RUN, fxx=6)
+    average, now = (f"PRATE:surface:{when} fcst:" for when in ("0-6 hour ave", "6 hour"))
+    requests_mock.get(url + ".idx", text=f"1:0:d=x:{average}\n2:4:d=x:{now}\n3:9:d=x:TMP:")
+    requests_mock.get(url, status_code=206, content=b"rate")
+    path = models.download_intensity("gfs", RUN + timedelta(hours=6), 6, tmp_path)
+    assert requests_mock.last_request.headers["Range"] == "bytes=4-8"
+    write_grib(path, {"prate": [[0.001, 0], [0, 0]]}, np.array([40.0, 30.0]), np.array([250.0, 260.0]))
+    rate = models.read_intensity("gfs", RUN + timedelta(hours=6), 6, tmp_path)
+    assert rate == pytest.approx(np.array([[3.6, 0], [0, 0]]), abs=1e-3)
+
+
 @pytest.mark.parametrize(("model", "pressure"), [("hrrr", "MSLMA"), ("gfs", "PRMSL")])
 def test_download_weather(model, pressure, tmp_path, requests_mock):
     names = (f"{pressure}:mean sea level", "TMP:2 m above ground", "TMP:850 mb", "PRES:surface")

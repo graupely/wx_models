@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import cache
+from operator import itemgetter
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ from scipy import stats
 from scipy.ndimage import uniform_filter
 
 from wx_models import asos, models, mrms
+from wx_models.categories import RAIN
 from wx_models.files import save
 from wx_models.verify import GridMatcher, count_types
 
@@ -32,6 +34,9 @@ LEAST_DAYS = 10
 RESAMPLES = 4000
 # Amounts are for the end of each forecast, so that long and short ones cover the same hours.
 PERIOD_HOURS = 6
+# Rain is also scored without the lightest model rain, which stations seldom report. In mm per
+# hour. HRRR saves rates in steps of 0.36, so for HRRR this means about 0.18 or more.
+STEADY_RATE = 0.25
 THRESHOLDS = (0.01, 0.1, 0.5, 1)  # inches
 # Both models and MRMS are averaged to the same boxes, so that none gains from a finer grid.
 BOX = 0.25  # degrees
@@ -123,6 +128,16 @@ def score_amounts(
     }
 
 
+def score_steady_rain(flags: dict, rate: np.ndarray, matcher: GridMatcher, stations) -> dict:
+    """Count rain reports and forecasts, without forecasts of very light rain."""
+    counts = count_types({**flags, RAIN: flags[RAIN] & (rate >= STEADY_RATE)}, matcher, stations)
+    return {
+        "right": int(counts[1, 1]),
+        "forecast": int(counts[:, 1].sum()),
+        "reported": int(counts[1].sum()),
+    }
+
+
 def cases(
     model: str, valid: datetime, lengths: Iterable[int], for_maps: bool = False
 ) -> list[tuple[str, int]]:
@@ -176,10 +191,15 @@ def _score(
                     stations = asos.read(valid, data)
                     matcher = GridMatcher(lats, lons, models.MODELS[model].match_km)
                 nearby = stations[_in_colorado(stations["lat"], stations["lon"])]
+                chosen = {"us": stations, "colorado": nearby}
                 found = {
-                    region: {"counts": count_types(flags, matcher, chosen).tolist()}
-                    for region, chosen in (("us", stations), ("colorado", nearby))
+                    region: {"counts": count_types(flags, matcher, some).tolist()}
+                    for region, some in chosen.items()
                 }
+                if not for_maps:
+                    rate = models.read_intensity(model, valid, fxx, data)
+                    for region, some in chosen.items():
+                        found[region]["steady_rain"] = score_steady_rain(flags, rate, matcher, some)
         except (OSError, RuntimeError, ValueError) as error:
             problems.append(f"{model} {kind} at {fxx} h for {valid:{TIME}}z: {error}")
             continue
@@ -251,7 +271,11 @@ def update(
     def download(job: tuple) -> None:
         kind, *rest = job
         try:
-            {"mrms": mrms.download_accum, "amounts": models.download_accum}[kind](*rest)
+            {
+                "mrms": mrms.download_accum,
+                "amounts": models.download_accum,
+                "types": models.download_intensity,
+            }[kind](*rest)
         except (OSError, RuntimeError, ValueError):
             pass  # reported when it is read
 
@@ -263,6 +287,13 @@ def update(
         for kind, fxx in todo
         if kind == "amounts"
     ]
+    if not for_maps:
+        wanted += [
+            ("types", model, valid, fxx, data)
+            for model, valid, todo in jobs
+            for kind, fxx in todo
+            if kind == "types"
+        ]
     problems = []
     if jobs:
         with ThreadPoolExecutor(8) as pool:
@@ -362,10 +393,17 @@ def _ratios(kind: str, days: list[list[dict]]) -> dict[str, list[_Ratio]]:
     counts = np.array(daily(lambda r: np.array(r["counts"])))
     types = range(1, counts.shape[1])
     reported, forecast = counts.sum(axis=2), counts.sum(axis=1)
+    # Records from before 2026-12-26 lack this, and add nothing to it.
+    steady = {
+        name: daily(lambda r, name=name: r.get("steady_rain", {}).get(name, 0))
+        for name in ("right", "forecast", "reported")
+    }
     either = reported + forecast - counts.diagonal(axis1=1, axis2=2)
     return {
         "caught": [_Ratio(counts[:, i, i], reported[:, i], reported[:, i]) for i in types],
         "right": [_Ratio(counts[:, i, i], forecast[:, i], forecast[:, i]) for i in types],
+        "steady_caught": [_Ratio(steady["right"], steady["reported"], steady["reported"])],
+        "steady_right": [_Ratio(steady["right"], steady["forecast"], steady["forecast"])],
         "overlap": [_Ratio(counts[:, i, i], either[:, i], either[:, i]) for i in types],
     }
 
@@ -418,6 +456,18 @@ def _day(record: dict) -> str:
     return f"{end - timedelta(hours=PERIOD_HOURS):%Y%m%d}"
 
 
+def _fair_steady_rain(records: list[dict]) -> list[dict]:
+    """Leave out scores of steady rain where the other model was scored without them."""
+    case = itemgetter("kind", "valid", "fxx")
+    without = {case(r) for r in records if r["kind"] == "types" and "steady_rain" not in r}
+    return [
+        {name: value for name, value in r.items() if name != "steady_rain"}
+        if case(r) in without
+        else r
+        for r in records
+    ]
+
+
 def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
     """Add up the latest scores for each region, model and forecast length.
 
@@ -430,6 +480,7 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
     last = datetime.strptime(max(record["valid"] for record in records), TIME)
     first = f"{last - timedelta(days=days):{TIME}}"
     records = [record for record in records if record["valid"] > first]
+    records = _fair_steady_rain(records)
     have, groups = {}, {}
     for record in records:
         case = have.setdefault((record["kind"], record["fxx"]), {})
@@ -459,6 +510,9 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
             if kind == "types":
                 tables = [np.array(r["counts"]) for day in group[model].values() for r in day]
                 found["counts"] = sum(tables).tolist()
+                found["steady_times"] = sum(
+                    "steady_rain" in r for day in group[model].values() for r in day
+                )
             summary[kind].setdefault(region, {}).setdefault(model, {})[fxx] = found
     valids = sorted({record["valid"] for record in records})
     return {
@@ -469,6 +523,7 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
         "gaps": list(gaps(records)),
         "least": {"cases": LEAST_CASES, "days": LEAST_DAYS},
         "thresholds": THRESHOLDS,
+        "steady_rate": STEADY_RATE,
         "each": _each(records),
         **summary,
     }

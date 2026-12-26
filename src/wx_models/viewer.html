@@ -992,11 +992,14 @@ function drawTypes() {
   const above = make("tr"), measures = [["Caught", "caught"], ["Right when forecast", "right"]];
   above.append(make("th", ""), ...measures.map(([label]) => { const head = make("th", label); head.colSpan = 2; return head; }));
   compare.append(above, cells(make("tr"), ["", ...heads, ...heads], "th"));
-  for (const type of [1, 2, 3, 4]) {
+  const rows = [1, 2, 3, 4].map(type => [kinds[type], name => name, type - 1]);
+  const steady = scored.some(key => used[key].sums?.steady_times);
+  if (steady) rows.splice(1, 0, ["Rain, not very light", name => `steady_${name}`, 0]);
+  for (const [label, field, i] of rows) {
     const line = make("tr");
-    line.append(make("th", kinds[type]));
+    line.append(make("th", label));
     for (const [, name] of measures) for (const key of scored) {
-      const { length, sums } = used[key], score = sums?.[name][type - 1], cell = make("td", whole(score?.value));
+      const { length, sums } = used[key], score = sums?.[field(name)]?.[i], cell = make("td", whole(score?.value));
       if (score?.low != null) cell.append(make("small", `${Math.round(score.low * 100)}–${Math.round(score.high * 100)}`));
       if (score?.better && length === fxx) cell.className = "right";
       line.append(cell);
@@ -1030,6 +1033,7 @@ function drawTypes() {
     make("p", "Caught is the share of reports of a type that the model had. Right when forecast is the share of its forecasts of a type that a station reported. A model that has rain everywhere catches it all, so look at both."),
     make("p", "Small numbers are the 95% range. An outline marks a model that is better than the other by more than chance would explain, on the same days."),
     make("p", "Models have precipitation in many places where it is too light for a station to report, so the second share looks low for both."),
+    ...(steady ? [make("p", `Rain, not very light, leaves out model rain under ${scores.steady_rate} mm per hour at that time. That raises the second share but misses more reports. It has been scored since December 26, 2026, so it can rest on fewer times: ${scored.filter(key => used[key].sums).map(key => `${used[key].sums.steady_times} of ${used[key].sums.times} for ${names.source[key]}`).join(" and ")}.`)] : []),
     make("p", "Each row shows what the model said where stations reported that type. The outlined boxes are where it was right. Frz. is freezing rain and Ice is ice pellets."),
     ...parts,
     make("p", `A mix counts as one type, in this order: freezing rain, ice pellets, snow, rain. The last row shows how often the model had precipitation at a dry station. There are no percentages for fewer than ${scores.least.cases} reports.`),
