@@ -24,15 +24,20 @@ from wx_models import asos, models, mrms, satellite, wpc
 from wx_models.categories import CATEGORIES, DISPLAY_PRIORITY, dominant
 from wx_models.clock import label
 from wx_models.models import MODELS
+from wx_models.scores import in_region
 from wx_models.verify import GridMatcher, verify_grid
 
 PLATE = ccrs.PlateCarree()
+DPI = 130
 
 
 @dataclass(frozen=True)
 class Region:
     extent: tuple[float, float, float, float]  # west, east, south, north
     projection: ccrs.Projection
+    size: tuple[float, float] = (9, 6)  # inches
+    margin: float = 1  # degrees that the map's corners can reach outside of the extent
+    scored: bool = False  # whether the scores at its stations are in the legend
     pressure_step: int = 4
     marker_scale: float = 0.5
     state_width: float = 0.4
@@ -41,7 +46,30 @@ class Region:
 
 
 REGIONS = {
-    "us": Region((-123, -70, 24, 50), ccrs.LambertConformal(-96, 39)),
+    "us": Region((-123, -70, 24, 50), ccrs.LambertConformal(-96, 39), margin=20, scored=True),
+    # The West Coast to the eastern border of Colorado.
+    "west": Region(
+        (-125, -102, 31.2, 49.2),
+        ccrs.LambertConformal(-113.5, 40),
+        size=(7.5, 8.1),
+        margin=5,
+        scored=True,
+        marker_scale=0.7,
+        state_width=0.8,
+        cities=(
+            ("Seattle", 47.606, -122.332),
+            ("Portland", 45.515, -122.679),
+            ("San Francisco", 37.775, -122.419),
+            ("Los Angeles", 34.052, -118.244),
+            ("Las Vegas", 36.172, -115.139),
+            ("Phoenix", 33.448, -112.074),
+            ("Boise", 43.615, -116.202),
+            ("Salt Lake City", 40.761, -111.891),
+            ("Billings", 45.783, -108.501),
+            ("Albuquerque", 35.084, -106.650),
+            ("Denver", 39.739, -104.990),
+        ),
+    ),
     "colorado": Region(
         (-109.9, -101.2, 36.7, 41.3),
         ccrs.LambertConformal(-105.55, 39),
@@ -94,7 +122,7 @@ HALO = [effects.withStroke(linewidth=2.5, foreground="white")]
 
 
 def _map(title: str, region: Region):
-    fig = Figure(figsize=(9, 6), dpi=130, layout="constrained")
+    fig = Figure(figsize=region.size, dpi=DPI, layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(projection=region.projection)
     ax.set_extent(region.extent, crs=PLATE)
@@ -121,9 +149,8 @@ def _draw_places(ax, region: Region, states: str = "#777777", counties: str = "#
 
 def _crop(region: Region, lats: np.ndarray, lons: np.ndarray, *fields: np.ndarray) -> list:
     """Cut 2-D arrays to the part of the grid that a map shows, and a little more."""
-    # The corners of a wide map reach well outside its longitudes and latitudes.
-    margin = 1 if region.counties else 20
     west, east, south, north = region.extent
+    margin = region.margin
     inside = (
         (lats > south - margin)
         & (lats < north + margin)
@@ -349,8 +376,10 @@ def _model_clouds(
 
 
 def _add_legend(fig: Figure, ax, region: str, labels: dict[str, str], title: str) -> None:
-    # Colorado fills its map, so its legend goes underneath.
-    place = {"loc": "lower left"} if region == "us" else {"loc": "outside lower center", "ncol": 4}
+    # The other regions fill their maps, so their legends go underneath.
+    columns = 2 if REGIONS[region].scored else 4  # scores make the labels long
+    outside = {"loc": "outside lower center", "ncol": columns}
+    place = {"loc": "lower left"} if region == "us" else outside
     (ax if region == "us" else fig).legend(
         handles=[Patch(color=PTYPE_STYLE[c][0], label=text) for c, text in labels.items()],
         **place,
@@ -382,8 +411,8 @@ def plot_ptype(
 ) -> Path:
     """Map a model's precipitation type.
 
-    If ASOS reports were downloaded, the types they report are drawn on top. The scores use
-    every station in the country, so only its maps show them and save them as a CSV. Stations
+    If ASOS reports were downloaded, the types they report are drawn on top. Maps of the
+    country and of the West show scores for all of their stations, and save them as a CSV. Stations
     without precipitation, pressure, freezing lines and fronts are saved as separate see-through
     images, for the viewer to put on top.
     """
@@ -410,8 +439,9 @@ def plot_ptype(
         title = "Model (filled) and ASOS (markers)"
         stations = asos.read(valid, data)
         _draw_stations(ax, stations, area.marker_scale)
-        if region == "us":
-            scores = verify_grid(flags, GridMatcher(lats, lons, MODELS[model].match_km), stations)
+        if area.scored:
+            matcher = GridMatcher(lats, lons, MODELS[model].match_km)
+            scores = verify_grid(flags, matcher, stations[in_region(region, stations)])
     if scores is not None:
         for row in scores.itertuples():
             pod, far = (f"{v:.2f}" if np.isfinite(v) else "N/A" for v in (row.pod, row.far))

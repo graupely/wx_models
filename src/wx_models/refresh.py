@@ -13,7 +13,7 @@ from pathlib import Path
 
 from wx_models import asos, balloons, clock, models, mrms, profiles, satellite, scores, station, wpc
 from wx_models.files import save
-from wx_models.view import PLOT_NAME
+from wx_models.view import OVERLAYS, PLOT_NAME
 
 AHEAD_HOURS = 120  # GFS is hourly until then
 HRRR_HOURS = 48
@@ -231,7 +231,6 @@ def _remove_old(output: Path, wanted: list[Map]) -> None:
     names = {map_path(output, *item).name for item in wanted}
     for path in output.glob("*.png"):
         if PLOT_NAME.fullmatch(path.name) and path.name not in names:
-            for old in [path, path.with_suffix(".csv"), *output.glob(f"{path.stem}_*.png")]:
-                # A national map's name is the start of its Colorado map's name.
-                if "colorado" in path.stem or "colorado" not in old.stem:
-                    old.unlink(missing_ok=True)
+            overlays = [path.with_name(f"{path.stem}_{name}.png") for name in OVERLAYS]
+            for old in [path, path.with_suffix(".csv"), *overlays]:
+                old.unlink(missing_ok=True)

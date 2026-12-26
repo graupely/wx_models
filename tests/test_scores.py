@@ -9,6 +9,12 @@ from wx_models import scores
 
 VALID = datetime(2026, 12, 24, tzinfo=timezone.utc)
 SHAPE = scores.ROWS, scores.COLUMNS
+REGIONS_AT_6 = scores._regions_for(6, for_maps=False)
+
+
+@pytest.fixture(autouse=True)
+def no_ground(monkeypatch):
+    monkeypatch.setattr(scores.models, "download_ground", lambda *args: None)
 
 
 def one_box(row, column, amount=1.0):
@@ -222,8 +228,8 @@ def test_update_keeps_old_scores_and_tries_failures_again(tmp_path, monkeypatch,
         def submit(self, function, model, valid, todo, data, for_maps):
             asked.extend((model, *case) for case in todo)
             good = [case for case in todo if case != ("types", 6) or model == "hrrr"]
-            rows = [{"model": model, "valid": f"{valid:{scores.TIME}}", "kind": kind, "fxx": fxx}
-                    for kind, fxx in good]  # fmt: skip
+            rows = [{"model": model, "valid": f"{valid:{scores.TIME}}", "kind": kind, "fxx": fxx,
+                     "region": region} for kind, fxx in good for region in REGIONS_AT_6]  # fmt: skip
             result = rows, ["no reports"] * (len(todo) - len(good))
             return type("Done", (), {"result": staticmethod(lambda: result)})
 
@@ -233,12 +239,12 @@ def test_update_keeps_old_scores_and_tries_failures_again(tmp_path, monkeypatch,
     monkeypatch.setattr(scores.models, "download_accum", lambda *args: None)
     assert not scores.update([(VALID, 6)], tmp_path, path)
     assert "Not scored: no reports" in capsys.readouterr().err
-    assert len(scores.read(path)) == 3
+    assert len(scores.read(path)) == 3 * len(REGIONS_AT_6)
 
     asked.clear()
     scores.update([(VALID, 6)], tmp_path, path)
     assert asked == [("gfs", "types", 6)]
-    assert len(scores.read(path)) == 3
+    assert len(scores.read(path)) == 3 * len(REGIONS_AT_6)
 
 
 def test_region_outlines():
@@ -249,6 +255,8 @@ def test_region_outlines():
 
     assert regions["us"][at(40.1, -105.1)] and regions["colorado"][at(40.1, -105.1)]
     assert regions["us"][at(41.6, -93.6)] and not regions["colorado"][at(41.6, -93.6)]
+    assert regions["west"][at(47.6, -122.1)] and regions["west"][at(40.1, -105.1)]
+    assert not regions["west"][at(41.1, -101.7)] and not regions["west"][at(49.5, -120)]
     assert not regions["us"][at(45.4, -75.7)]  # Canada
     assert not regions["us"][at(30, -75)]  # ocean
 
@@ -288,7 +296,8 @@ def test_only_scores_made_the_same_way_are_added_up(tmp_path, monkeypatch):
 
 def test_a_new_version_scores_again_and_keeps_the_old_ones(tmp_path, monkeypatch):
     path = tmp_path / scores.FILE
-    path.write_text(json.dumps(record("hrrr", 0)) + "\n")
+    rows = [{**record("hrrr", 0), "region": region} for region in REGIONS_AT_6]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     monkeypatch.setattr(scores, "cases", lambda model, *args: [("amounts", 6)] * (model == "hrrr"))
     monkeypatch.setattr(scores, "regions", dict)
     monkeypatch.setattr(scores.mrms, "download_accum", lambda *args: None)
@@ -296,4 +305,61 @@ def test_a_new_version_scores_again_and_keeps_the_old_ones(tmp_path, monkeypatch
     assert scores.update([(VALID, 6)], tmp_path, path)  # it is there
     monkeypatch.setattr(scores, "VERSION", 2)
     assert not scores.update([(VALID, 6)], tmp_path, path)  # there is no data to score it with
-    assert len(scores.read(path)) == 1
+    assert scores.read(path) == rows
+
+
+def test_a_new_region_is_added_to_times_that_have_scores(tmp_path, monkeypatch):
+    path = tmp_path / scores.FILE
+    old = {**record("hrrr", 0, amount=7), "fxx": 6}
+    path.write_text(json.dumps(old) + "\n")
+    new = [{**record("hrrr", 0), "region": region} for region in REGIONS_AT_6]
+
+    class Pool:
+        def __init__(self, workers): ...
+        def __enter__(self): return self
+        def __exit__(self, *args): ...
+        def submit(self, *args):
+            return type("Done", (), {"result": staticmethod(lambda: (new, []))})
+
+    monkeypatch.setattr(scores, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(scores, "cases", lambda model, *args: [("amounts", 6)] * (model == "hrrr"))
+    monkeypatch.setattr(scores.mrms, "download_accum", lambda *args: None)
+    monkeypatch.setattr(scores.models, "download_accum", lambda *args: None)
+    assert scores.update([(VALID, 6)], tmp_path, path)
+    assert scores.read(path) == [old, *new[1:]]  # what was there stays as it was
+
+
+def test_bands_of_the_west_are_scored_apart(tmp_path, monkeypatch):
+    lons, lats = scores._centers()
+    meters = np.where(lons < -110, 100.0, 2000.0)
+    monkeypatch.setattr(scores.models, "read_ground", lambda data: (lats, lons, meters))
+    stations = pd.DataFrame(
+        {"lat": [44, 44, 44], "lon": [-123, -109, -90], "types": [frozenset({"Rain"})] * 3}
+    )
+    split = scores._Bands(tmp_path)
+    at = split.stations(stations)
+    found = {name: where.tolist() for name, where in at.items() if where.any()}
+    assert found["west_height_0"] == found["west_coast_1"] == [True, False, False]
+    assert found["west_height_3"] == found["west_coast_4"] == [False, True, False]
+    west = scores.regions()["west"]
+    for kind in ("height", "coast"):  # each box of the West is in one band
+        parts = [boxes for name, boxes in split.boxes.items() if kind in name]
+        assert (np.sum(parts, axis=0) == west).all()
+
+    rows = [record("hrrr", 0), {**record("hrrr", 0), "region": "west_height_0"}]
+    summary = summarize(tmp_path, rows)
+    assert "west_height_0" in summary["amounts"] and summary["each"]["amounts"].keys() == {"us"}
+
+
+def test_a_missing_ground_height_leaves_the_other_scores(tmp_path, monkeypatch):
+    def missing(data):
+        raise FileNotFoundError("no ground")
+
+    zeros = np.zeros(SHAPE)
+    lons, lats = scores._centers()
+    monkeypatch.setattr(scores.models, "read_ground", missing)
+    monkeypatch.setattr(scores.models, "read_accum", lambda *args: (lats, lons, zeros))
+    monkeypatch.setattr(scores.mrms, "read_accum", lambda *args: (lats[:, 0], lons[0], zeros))
+    records, problems = scores._score("hrrr", VALID, [("amounts", 6)], tmp_path)
+    assert [row["region"] for row in records] == list(scores.REGIONS)
+    assert len(problems) == 1 and "no ground" in problems[0]

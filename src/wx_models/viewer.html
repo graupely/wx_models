@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Precipitation forecast viewer</title>
-<meta name="claude:search" content="A viewer for precipitation maps from weather models. Step through forecasts for the days ahead, or look back at the last day to compare models with an analysis and station reports. Maps cover the United States or Colorado with counties, with switches for fronts, pressure and freezing lines. Scores show how close each model came over the last month. A chart shows temperature, wind and precipitation at one airport.">
+<meta name="claude:search" content="A viewer for precipitation maps from weather models. Step through forecasts for the days ahead, or look back at the last day to compare models with an analysis and station reports. Maps cover the United States the West or Colorado with counties, with switches for fronts, pressure and freezing lines. Scores show how close each model came over the last month. A chart shows temperature, wind and precipitation at one airport.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root { color-scheme: light dark; --bg: light-dark(#fff, #0e0e0e); --ink: light-dark(#111, #f2f2f2);
@@ -60,7 +60,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
 #card table { margin: 6px 0; max-width: none }
 #card .closer { font-weight: 700 }
 #maps #card p { margin: 6px 0; padding: 0; border: 0; font-size: 14px }
-#each-measure { margin: 8px 0 }
+#each-measure, #band-measure { margin: 8px 0 }
 #each-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 14px; font-variant-numeric: tabular-nums }
 #each-reading span { min-width: 250px }
 #airport, #scores { padding: 12px 16px 32px; max-width: 1100px }
@@ -136,7 +136,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <summary>Tap a map to enlarge it. Tap here for the key.</summary>
     <p id="key-stations">Stations: ● rain, ★ snow, ◆ freezing rain, ▲ ice pellets. Where many are close
     together, only some are drawn. The scores use all of them. POD is the share of reports the model caught, FAR is the share of its forecasts with no matching report,
-    and n is the number of reports. They are for the whole country.</p>
+    and n is the number of reports. They are for the whole country, or on the West map for the West.</p>
     <p id="key-dry">Dry: small grey dots mark stations that reported none of these types.</p>
     <p id="key-clouds">Clouds are for the end of the period, so rain that fell hours before may be where the clouds
     have left. On HRRR and GFS maps they are the model's cloud cover: the lighter, the more of the sky is covered. On
@@ -145,7 +145,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
     are, not how light they are.</p>
     <p id="key-pressure">Pressure: the model's sea level pressure, every 4 mb, or every 2 mb for Colorado.</p>
     <p id="key-freezing">Freezing: the model's 0°C lines, solid black at 2 m and dashed pink at 850 mb. The pink line
-    is left out where the ground is above 850 mb, which is most of Colorado.</p>
+    is left out where the ground is above 850 mb, which is most of Colorado and much of the West.</p>
     <p id="key-fronts">Fronts, highs and lows: analyzed by the Weather Prediction Center, not forecast by the model.
     Of highs or lows close together, only the strongest is shown. Blue is cold, red is warm, purple is occluded, red and blue is stationary, and dashed brown is a trough.</p>
     <p id="key-profiles">Profiles: rings mark stations with a profile of each model's 6 or 12-hour forecast. GFS starts
@@ -168,6 +168,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
 </section>
 <section id="scores" hidden>
   <p id="score-times"></p>
+  <p id="score-west">The West is everything from the coast to the eastern border of Colorado.</p>
   <h2 id="each-title"></h2>
   <select id="each-measure" aria-label="Score to show"></select>
   <div class="legend"><span style="--c: var(--hrrr)">HRRR</span><span style="--c: var(--gfs)">GFS</span></div>
@@ -191,11 +192,19 @@ img { display: block; width: 100%; height: auto; background: #fff }
     <p>The bars show the 95% range. A ring marks a length where that model's placement is better than the other's by more
     than chance would explain, on the same days. About 1 comparison in 20 gets a ring by luck, so trust several in a row
     over a single one. If one storm lasts several days, the bars are too short.</p>
-    <p id="score-mountains">MRMS often misses snow in the mountains, so a model that looks too wet in Colorado may not
+    <p id="score-mountains">MRMS often misses snow in the mountains, so a model that looks too wet there may not
     be.</p>
     <details class="numbers"><summary>Show the numbers</summary><div id="score-numbers"></div></details>
   </div>
   <div id="score-types"></div>
+  <div id="score-bands">
+    <h2 id="band-title"></h2>
+    <select id="band-measure" aria-label="Score to show by height and distance"></select>
+    <div id="band-tables"></div>
+    <p id="band-note"></p>
+    <p>Heights are HRRR's ground at the station, or its average over a box of about 15 miles for amounts. The coast includes
+    Puget Sound and San Francisco Bay. There is no score for fewer than 20 cases.</p>
+  </div>
 </section>
 <section id="airport" hidden>
   <h1 id="airport-name"></h1>
@@ -213,6 +222,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
 <script>
 {
 const plots = __PLOTS__;
+const sizes = __SIZES__;
 const bundles = __BUNDLES__;
 const profileFiles = __PROFILES__;
 const forecast = __FORECAST__;
@@ -221,7 +231,7 @@ const scores = __SCORES__;
 const cards = __CARDS__;
 const names = {
   view: { past: "Analysis", ahead: "Forecast", scores: "Scores", airport: airport ? airport.name.split("/")[0] : "" },
-  place: { us: "U.S.", colorado: "Colorado" },
+  place: { us: "U.S.", west: "West", colorado: "Colorado" },
   product: { accum: "Total", ptype: "Type" },
   source: { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" },
   overlays: { clouds: "Clouds", dry: "Dry", pressure: "Pressure", freezing: "Freezing", fronts: "Fronts", profiles: "Profiles" },
@@ -385,7 +395,7 @@ document.addEventListener("keydown", event => {
 function drawMap(key, { file, overlays }, stations) {
   const box = document.createElement("div"), button = document.createElement("button");
   const image = document.createElement("img");
-  image.width = 1170; image.height = 780;
+  [image.width, image.height] = sizes[state.place];
   image.alt = `${names.source[key]} ${names.product[state.product].toLowerCase()} map`;
   const label = image.alt;
   setImage(image, file);
@@ -534,15 +544,16 @@ function getProfiles(file) {
 const typeNames = ["no precipitation", "rain", "snow", "freezing rain", "ice pellets"];
 const celsius = value => value == null ? "" : `${value.toFixed(1)}°C`;
 
-// Each ring has the map's own size, 1170 by 780.
+// Each ring is placed in the map's own pixels.
 function drawRings(key, stations) {
-  const svg = svgNode("svg", { viewBox: "0 0 1170 780", "aria-hidden": "true" });
-  const ring = (s, attributes) => svgNode("circle", { cx: s.at[state.place][0] * 1170, cy: s.at[state.place][1] * 780, fill: "none", ...attributes });
+  const [width, height] = sizes[state.place];
+  const svg = svgNode("svg", { viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" });
+  const ring = (s, attributes) => svgNode("circle", { cx: s.at[state.place][0] * width, cy: s.at[state.place][1] * height, fill: "none", ...attributes });
   const wrong = s => s.type != null && s[key].type !== s.type;
   // Squares are launch sites.
   for (const s of stations) if (s.balloon && s.type == null) {
     const [x, y] = s.at[state.place];
-    svg.append(svgNode("rect", { x: x * 1170 - 7, y: y * 780 - 7, width: 14, height: 14, fill: "none", stroke: "#111", "stroke-width": 1.6 }));
+    svg.append(svgNode("rect", { x: x * width - 7, y: y * height - 7, width: 14, height: 14, fill: "none", stroke: "#111", "stroke-width": 1.6 }));
   }
   for (const s of [...stations].filter(s => !s.balloon || s.type != null).sort((a, b) => wrong(a) - wrong(b)))
     svg.append(ring(s, { r: 8, stroke: wrong(s) ? "#111" : "#8a8a8a", "stroke-width": 1.6 }));
@@ -809,9 +820,11 @@ function drawScores() {
   const amounts = state.product === "accum";
   el("score-totals").hidden = !amounts;
   el("score-types").hidden = amounts;
-  el("score-mountains").hidden = state.place !== "colorado";
+  el("score-mountains").hidden = state.place === "us";
+  el("score-west").hidden = state.place !== "west";
   drawEach();
   if (amounts) drawTotals(); else drawTypes();
+  drawBands();
 }
 
 // One point for each forecast of the length picked at the top.
@@ -979,6 +992,55 @@ function drawTotals() {
   el("score-numbers").replaceChildren(table,
     make("p", "Times is how many forecasts are added up. MRMS boxes is how often a box of about 15 miles got the amount, over all of them."));
 }
+
+// The West is split by height and by distance from the coast, for some of the lengths.
+let bandMeasure = { accum: 0, ptype: 0 };
+function drawBands() {
+  const { bands } = scores, amounts = state.product === "accum", kind = amounts ? "amounts" : "types";
+  const ready = state.place === "west" && scores[kind].west_height_0;
+  el("score-bands").hidden = !ready;
+  if (!ready) return;
+  const wanted = +el("fxx").value;
+  const fxx = bands.lengths.filter(length => length <= wanted).at(-1) ?? bands.lengths[0];
+  // Each measure has a label, where it is, how to write it, and what its cases are.
+  const measures = amounts ? [["Total compared with MRMS", "total", 0, ratio => percent(wetter(ratio)), "Boxes"],
+    ...scores.thresholds.map((limit, i) => [`Placement score, ${inch(limit)} or more`, "placement", i, share, "Boxes"])]
+    : ["Rain", "Snow", "Freezing rain", "Ice pellets"].flatMap((type, i) =>
+      [[`${type}, caught`, "caught", i, whole, "Reports"], [`${type}, right when forecast`, "right", i, whole, "Forecasts"]]);
+  const pick = bandMeasure[state.product], [, name, i, text, counted] = measures[pick];
+  el("band-title").textContent = `The West by terrain height and distance from the coast, ${fxx}-hour forecasts`;
+  el("band-measure").replaceChildren(...measures.map(([label], j) => new Option(label, j)));
+  el("band-measure").value = pick;
+  const labels = (edges, unit) => [`Under ${edges[0].toLocaleString("en-US")} ${unit}`,
+    ...edges.slice(1).map((edge, j) => `${edges[j].toLocaleString("en-US")} to ${edge.toLocaleString("en-US")} ${unit}`),
+    `Over ${edges.at(-1).toLocaleString("en-US")} ${unit}`];
+  const draw = (title, rows) => {
+    const table = make("table");
+    table.className = "types";
+    table.append(cells(make("tr"), [title, ...scored.map(key => names.source[key]), counted], "th"));
+    for (const [label, region] of rows) {
+      const line = make("tr"), found = scored.map(key => scores[kind][region]?.[key]?.[fxx]?.[name][i]);
+      line.append(make("th", label));
+      for (const score of found) {
+        const cell = make("td", text(score?.value));
+        if (score?.low != null) cell.append(make("small", spread(score, text)));
+        if (score?.better) cell.className = "right";
+        line.append(cell);
+      }
+      const counts = found.filter(Boolean).map(score => score.cases.toLocaleString("en-US"));
+      line.append(make("th", [...new Set(counts)].join(" / ")));
+      table.append(line);
+    }
+    return table;
+  };
+  el("band-tables").replaceChildren(
+    draw("Terrain height", [["All of the West", "west"], ...labels(bands.height, "ft").map((label, j) => [label, `west_height_${j}`])]),
+    draw("From the coast", labels(bands.coast, "miles").map((label, j) => [label, `west_coast_${j}`])));
+  el("band-note").textContent = (fxx === wanted ? "" : `These are only worked out for ${bands.lengths.slice(0, -1).join(", ")} and ${bands.lengths.at(-1)} hours. `)
+    + (!amounts ? name === "caught" ? "Reports is how often stations reported the type." : "Forecasts is how often each model had the type at a station, HRRR first."
+      : `Boxes is how often MRMS had ${name === "total" ? inch(scores.thresholds[0]) : inch(scores.thresholds[i])} or more in a box. MRMS often misses snow high in the mountains, so a model that looks too wet there may not be.`);
+}
+el("band-measure").addEventListener("change", () => { bandMeasure[state.product] = +el("band-measure").value; drawBands(); });
 
 function drawTypes() {
   const fxx = +el("fxx").value, kinds = ["Dry", "Rain", "Snow", "Freezing rain", "Ice pellets"], order = [1, 2, 3, 4, 0];

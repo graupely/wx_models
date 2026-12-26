@@ -27,9 +27,16 @@ class GridMatcher:
 
     def nearest(self, lats, lons) -> tuple[np.ndarray, np.ndarray]:
         """Return flat grid indices, and whether each one is close enough."""
-        chord, index = self._tree.query(_unit_vectors(lats, lons))
-        distance = 2 * EARTH_RADIUS_KM * np.arcsin(np.clip(chord / 2, 0, 1))
+        distance, index = self._query(lats, lons)
         return index, distance <= self._max_km
+
+    def distance(self, lats, lons) -> np.ndarray:
+        """Return how many km away the nearest grid point is."""
+        return self._query(lats, lons)[0]
+
+    def _query(self, lats, lons) -> tuple[np.ndarray, np.ndarray]:
+        chord, index = self._tree.query(_unit_vectors(lats, lons))
+        return 2 * EARTH_RADIUS_KM * np.arcsin(np.clip(chord / 2, 0, 1)), index
 
 
 def score_types(observed: Mapping, forecast: Mapping) -> pd.DataFrame:

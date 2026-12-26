@@ -12,10 +12,11 @@ from operator import itemgetter
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from scipy import stats
 from scipy.ndimage import uniform_filter
 
-from wx_models import asos, models, mrms
+from wx_models import asos, bands, models, mrms
 from wx_models.categories import RAIN
 from wx_models.files import save
 from wx_models.verify import GridMatcher, count_types
@@ -43,24 +44,42 @@ BOX = 0.25  # degrees
 SOUTH, WEST, ROWS, COLUMNS = 24, -125, 104, 236
 # A forecast is compared with what fell within 2 boxes, which is about 40 miles.
 NEIGHBORHOOD = 5
-COLORADO = (37, 41, -109.05, -102.05)  # south, north, west, east
+# Parts of the lower 48 states with scores of their own: south, north, west, east. The West
+# reaches to the eastern border of Colorado.
+PARTS = {"west": (24, 50, -125, -102.05), "colorado": (37, 41, -109.05, -102.05)}
+REGIONS = ("us", *PARTS)
+# The West is also split into bands, which are saved like regions. Only for some lengths, as
+# they are many.
+BAND_LENGTHS = (6, 12, 24, 48, 72, 120)
 WORKERS = 4
 
 
-def _in_colorado(lats, lons) -> np.ndarray:
-    south, north, west, east = COLORADO
+def _inside(region: str, lats, lons) -> np.ndarray:
+    if region not in PARTS:
+        return np.ones(np.shape(lats), dtype=bool)
+    south, north, west, east = PARTS[region]
     return (lats >= south) & (lats <= north) & (lons >= west) & (lons <= east)
+
+
+def in_region(region: str, stations: pd.DataFrame) -> np.ndarray:
+    """Return which stations count for a region's scores."""
+    return np.asarray(_inside(region, stations["lat"], stations["lon"]))
+
+
+def _centers() -> list[np.ndarray]:
+    """Return the longitudes and latitudes of the middles of the boxes."""
+    return np.meshgrid(
+        WEST + BOX * (np.arange(COLUMNS) + 0.5), SOUTH + BOX * (np.arange(ROWS) + 0.5)
+    )
 
 
 @cache
 def regions() -> dict[str, np.ndarray]:
-    """Return which boxes are on land in the lower 48 states, and in Colorado."""
+    """Return which boxes are on land in the lower 48 states, and in each part."""
     import shapely
     from cartopy.io import shapereader
 
-    lons, lats = np.meshgrid(
-        WEST + BOX * (np.arange(COLUMNS) + 0.5), SOUTH + BOX * (np.arange(ROWS) + 0.5)
-    )
+    lons, lats = _centers()
     path = shapereader.natural_earth("50m", "cultural", "admin_1_states_provinces_lakes")
     states = [
         record.geometry
@@ -68,7 +87,28 @@ def regions() -> dict[str, np.ndarray]:
         if record.attributes["iso_a2"] == "US"
     ]
     land = shapely.contains_xy(shapely.union_all(states), lons, lats)
-    return {"us": land, "colorado": land & _in_colorado(lats, lons)}
+    return {region: land & _inside(region, lats, lons) for region in REGIONS}
+
+
+def _regions_for(fxx: int, for_maps: bool) -> tuple[str, ...]:
+    """Return the regions, and the bands of the West, that a forecast is scored in."""
+    return REGIONS if for_maps or fxx not in BAND_LENGTHS else (*REGIONS, *bands.NAMES)
+
+
+class _Bands:
+    """Find which boxes and stations are in each band of the West."""
+
+    def __init__(self, data: Path):
+        self._lats, self._lons, self._meters = models.read_ground(data)
+        lons, lats = _centers()
+        meters = to_boxes(self._lats, self._lons, self._meters)
+        self.boxes = bands.split(lats, lons, meters, regions()["west"] & np.isfinite(meters))
+
+    def stations(self, stations: pd.DataFrame) -> dict[str, np.ndarray]:
+        index, _ = GridMatcher(self._lats, self._lons).nearest(stations["lat"], stations["lon"])
+        meters = self._meters.ravel()[index]
+        inside = in_region("west", stations)
+        return bands.split(stations["lat"], stations["lon"], meters, inside)
 
 
 def to_boxes(lats: np.ndarray, lons: np.ndarray, values: np.ndarray) -> np.ndarray:
@@ -174,8 +214,14 @@ def _score(
 ) -> tuple[list[dict], list[str]]:
     """Return a record for each case and region, and what went wrong."""
     records, problems, observed = [], [], {}
-    matcher = stations = None
+    matcher = stations = at = split = None
+    if any(len(_regions_for(fxx, for_maps)) > len(REGIONS) for _, fxx in todo):
+        try:
+            split = _Bands(data)
+        except (OSError, RuntimeError, ValueError) as error:
+            problems.append(f"{model} in bands of the West for {valid:{TIME}}z: {error}")
     for kind, fxx in todo:
+        wanted = _regions_for(fxx, for_maps) if split else REGIONS
         try:
             if kind == "amounts":
                 hours = _hours(fxx, for_maps)
@@ -184,14 +230,17 @@ def _score(
                     lons, lats = np.meshgrid(lons, lats)
                     observed[hours] = to_boxes(lats, lons, amount)
                 field = to_boxes(*models.read_accum(model, valid, hours, data, fxx))
-                found = score_amounts(field, observed[hours], regions())
+                masks = regions() | (split.boxes if split else {})
+                chosen = {region: masks[region] for region in wanted}
+                found = score_amounts(field, observed[hours], chosen)
             else:
                 lats, lons, flags = models.read_ptype(model, valid, fxx, data)
                 if stations is None:
                     stations = asos.read(valid, data)
                     matcher = GridMatcher(lats, lons, models.MODELS[model].match_km)
-                nearby = stations[_in_colorado(stations["lat"], stations["lon"])]
-                chosen = {"us": stations, "colorado": nearby}
+                    at = {region: in_region(region, stations) for region in REGIONS}
+                    at |= split.stations(stations) if split else {}
+                chosen = {region: stations[at[region]] for region in wanted}
                 found = {
                     region: {"counts": count_types(flags, matcher, some).tolist()}
                     for region, some in chosen.items()
@@ -256,14 +305,18 @@ def update(
     if for_maps:
         shown = {f"{valid:{TIME}}" for valid in lengths}
         records = [record for record in _current(records) if record["valid"] in shown]
-    known = {_key(record) for record in _current(records)}
+    # A region that was added later is scored for times that the others already have.
+    known = {(*_key(record), record["region"]) for record in _current(records)}
     jobs = []
     for valid, some in lengths.items():
         for model in models.MODELS:
             todo = [
                 (kind, fxx)
                 for kind, fxx in cases(model, valid, some, for_maps)
-                if (model, f"{valid:{TIME}}", kind, fxx) not in known
+                if any(
+                    (model, f"{valid:{TIME}}", kind, fxx, region) not in known
+                    for region in _regions_for(fxx, for_maps)
+                )
             ]
             if todo:
                 jobs.append((model, valid, todo))
@@ -272,6 +325,7 @@ def update(
         kind, *rest = job
         try:
             {
+                "ground": models.download_ground,
                 "mrms": mrms.download_accum,
                 "amounts": models.download_accum,
                 "types": models.download_intensity,
@@ -288,6 +342,7 @@ def update(
         if kind == "amounts"
     ]
     if not for_maps:
+        wanted += [("ground", valid, data) for valid in sorted(lengths)[-1:]]
         wanted += [
             ("types", model, valid, fxx, data)
             for model, valid, todo in jobs
@@ -302,7 +357,7 @@ def update(
         with ProcessPoolExecutor(min(WORKERS, len(jobs))) as pool:
             for future in [pool.submit(_score, *job, data, for_maps) for job in jobs]:
                 new, wrong = future.result()
-                records += new
+                records += [r for r in new if (*_key(r), r["region"]) not in known]
                 problems += wrong
     if jobs or for_maps:
         save(path, "".join(f"{json.dumps(record)}\n" for record in records).encode())
@@ -437,6 +492,8 @@ def _each(records: list[dict]) -> dict:
     valids = sorted({record["valid"] for record in records})
     found = {"valids": valids, "amounts": {}, "types": {}}
     for record in records:
+        if record["region"] not in REGIONS:
+            continue
         amounts = record["kind"] == "amounts"
         series = (
             found[record["kind"]]
@@ -524,6 +581,7 @@ def summarize(path: Path, days: int = SUMMARY_DAYS) -> dict | None:
         "least": {"cases": LEAST_CASES, "days": LEAST_DAYS},
         "thresholds": THRESHOLDS,
         "steady_rate": STEADY_RATE,
+        "bands": {"lengths": BAND_LENGTHS, **bands.EDGES},
         "each": _each(records),
         **summary,
     }

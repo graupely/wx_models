@@ -131,14 +131,30 @@ def test_colorado_map_has_no_national_scores(ptype_data):
     assert not path.with_suffix(".csv").exists()
 
 
-@pytest.mark.parametrize("region", ["us", "colorado"])
+def test_western_map_has_scores_of_western_stations(ptype_data):
+    reports = "".join(
+        f"K{name},2026-02-28T17:55:00+00:00,40,{lon},K{name} 281755Z -SN RMK AO2\n"
+        for name, lon in (("AAA", -120), ("BBB", -110), ("CCC", -100))
+    )
+    (ptype_data / "asos_20260228_18z.csv").write_text(HEADER + reports)
+    args = "gfs", VALID, 6, ptype_data, ptype_data / "output"
+    path = plot_ptype(*args, "west")
+    width, height = (round(inches * plot.DPI) for inches in plot.REGIONS["west"].size)
+    assert imread(path).shape == (height, width, 4)
+    for region, count in ((path, 2), (plot_ptype(*args), 3)):
+        snow = pd.read_csv(region.with_suffix(".csv")).set_index("category").loc["Snow"]
+        assert snow["tp"] + snow["fn"] == count
+
+
+@pytest.mark.parametrize("region", list(plot.REGIONS))
 def test_data_fills_the_map(region, tmp_path, write_grib):
     lats, lons = np.arange(60.0, 14, -1), np.arange(215.0, 316)
     rate = np.full((len(lats), len(lons)), 1.2 * 25.4 / 6 / 3600)  # 1.2 inches in all
     write_grib(tmp_path / "gfs_rate_20260228_12z_f006.grib2", {"prate": rate}, lats, lons)
     pixels = imread(plot_accum("gfs", VALID, 6, tmp_path, tmp_path / "output", region))
     green = np.isclose(pixels[..., :3], [0, 160 / 255, 0], atol=0.01).all(axis=-1)
-    rows, columns = np.flatnonzero(green[:640].any(axis=1)), np.flatnonzero(green[:640].any(axis=0))
+    green = green[: int(len(green) * 0.82)]  # not the scale below the map
+    rows, columns = np.flatnonzero(green.any(axis=1)), np.flatnonzero(green.any(axis=0))
     inside = green[rows[0] + 2 : rows[-1] - 2, columns[0] + 2 : columns[-1] - 2]
     corners = [inside[i, j] for i in (0, -1) for j in (0, -1)]
     assert all(corners)

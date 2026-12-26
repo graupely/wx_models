@@ -277,6 +277,22 @@ def download_terrain(model: str, run: datetime, data: Path) -> list[Path]:
     ]
 
 
+def _ground_path(data: Path) -> Path:
+    return data / "hrrr_ground.grib2"  # without a date, so that it is kept
+
+
+def download_ground(valid: datetime, data: Path) -> Path:
+    """Download the height of the ground in HRRR, from any run as it stays the same."""
+    url = MODELS["hrrr"].url.format(run=valid - HOUR, fxx=1)
+    return _download(url, ["HGT:surface:1 hour fcst"], _ground_path(data))
+
+
+def read_ground(data: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return HRRR's latitudes, longitudes and heights of the ground in meters."""
+    lats, lons, fields = _read(_ground_path(data))
+    return lats, lons, fields["orog"]
+
+
 def _periods(
     model: str, valid: datetime, hours: int, length: int | None
 ) -> tuple[datetime, int, int]:

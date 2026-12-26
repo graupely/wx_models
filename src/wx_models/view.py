@@ -17,7 +17,7 @@ from wx_models.files import save
 WORKERS = 4
 OVERLAYS = ("clouds", "dry", "pressure", "freezing", "fronts")
 EXTRAS = ("dry", "pressure", "freezing")  # off until they are switched on
-PLOT_NAME = re.compile(r"(ptype|accum)_([a-z]+)_(\d{8}_\d{2})z_f(\d+)(?:_(colorado))?\.png")
+PLOT_NAME = re.compile(r"(ptype|accum)_([a-z]+)_(\d{8}_\d{2})z_f(\d+)(?:_(west|colorado))?\.png")
 # Past maps are bundled by forecast length in hours, so a phone loads about 1 MB at a time.
 LENGTHS = {"short": 12, "medium": 48, "long": 1000}
 
@@ -53,11 +53,14 @@ def _write_page(
     bundles: dict[str, str],
     profiles: dict[str, dict[str, str]] | None = None,
 ) -> Path:
+    from wx_models.plot import DPI, REGIONS
+
     # The newest, in case another airport was charted before.
     series = max(output.glob("series_*.json"), key=lambda path: path.stat().st_mtime, default=None)
     text = (files("wx_models") / "viewer.html").read_text(encoding="utf-8")
     for name, value in {
         "__PLOTS__": plots,
+        "__SIZES__": {name: [round(n * DPI) for n in r.size] for name, r in REGIONS.items()},
         "__BUNDLES__": bundles,
         "__PROFILES__": profiles or {},
         "__FORECAST__": _read_json(output / "forecast.json"),

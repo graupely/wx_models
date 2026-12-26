@@ -108,14 +108,14 @@ def test_refresh_keeps_finished_maps_and_removes_old_ones(tmp_path, no_downloads
     first = list(no_downloads)
     assert ("ptype", "hrrr", NOW.replace(hour=18), 6, "colorado") in first
     old = map_path(tmp_path / "output", "accum", "gfs", NOW.replace(day=22, hour=18), 6, "us")
-    colorado = old.with_name(f"{old.stem}_colorado.png")
-    assert old.exists() and colorado.exists()
+    regional = [old.with_name(f"{old.stem}_{region}.png") for region in ("west", "colorado")]
+    assert all(path.exists() for path in (old, *regional))
 
     no_downloads.clear()
     assert module.refresh(tmp_path, tmp_path / "output", "KLMO", NOW + timedelta(hours=6))
     # Maps of the same run that are still ahead are kept, as are past ones.
     assert no_downloads and not set(no_downloads) & set(first)
-    for path in (old, colorado, old.with_name(f"{old.stem}_fronts.png")):
+    for path in (old, *regional, old.with_name(f"{old.stem}_fronts.png")):
         assert not path.exists()
     assert json.loads((tmp_path / "output" / "forecast.json").read_text())["run"] == "20261223_12"
 

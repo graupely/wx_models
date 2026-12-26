@@ -23,7 +23,7 @@ LENGTHS = (6, 12)  # hours of forecast, or the next longer one that a model has
 NEAR_FREEZING = 3  # Celsius
 MAX_BALLOON_KM = 60  # how far a sounding can be from the airport that it is shown for
 WATER = {"cloud": "clwmr", "ice": "icmr", "rain": "rwmr", "snow": "snmr", "graupel": "grle"}
-VERSION = 3  # of what is in a file. Older ones are made again.
+VERSION = 4  # of what is in a file. Older ones are made again.
 GAS_CONSTANT, GRAVITY = 287.05, 9.80665
 
 _TENTHS = re.compile(r" T([01])(\d{3})[01]\d{3}\b")
