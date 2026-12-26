@@ -174,6 +174,13 @@ def download_ptype(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     return _download(url, fields, _path(data, model, valid, fxx, "ptype"))
 
 
+def download_intensity(model: str, valid: datetime, fxx: int, data: Path) -> Path:
+    """Download how hard it precipitates at the valid time."""
+    url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
+    fields = [f"PRATE:surface:{fxx} hour fcst"]
+    return _download(url, fields, _path(data, model, valid, fxx, "intensity"))
+
+
 def download_weather(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     """Download sea level pressure, and what the freezing lines need."""
     url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
@@ -343,6 +350,13 @@ def read_ptype(
     lats, lons, fields = _read(_path(data, model, valid, fxx, "ptype"))
     flags = {category: fields[short] == 1 for category, (_, short) in PTYPE_FIELDS.items()}
     return lats, lons, flags
+
+
+def read_intensity(model: str, valid: datetime, fxx: int, data: Path) -> np.ndarray:
+    """Return the precipitation rate in mm per hour, on the grid of the types."""
+    _, _, fields = _read(_path(data, model, valid, fxx, "intensity"))
+    (rate,) = fields.values()
+    return rate * 3600
 
 
 def read_accum(
