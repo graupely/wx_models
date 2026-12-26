@@ -36,7 +36,7 @@ def test_the_storm_is_mapped_by_default():
     for fxx, count in ((6, 19), (12, 19), (24, 19), (48, 10)):
         for source in ("mrms", "hrrr", "gfs"):
             assert sum(item[:2] == ("accum", source) and item[3] == fxx for item in found) == count
-    assert sum(item[:2] == ("ptype", "mrms") for item in found) == 19
+    assert sum(item[:2] == ("ptype", "asos") for item in found) == 19
 
 
 def test_a_longer_forecast_stands_in_for_the_type():
@@ -44,7 +44,7 @@ def test_a_longer_forecast_stands_in_for_the_type():
     valid = VALID + timedelta(hours=3)
     # HRRR has no 48-hour forecast for this time, so there is no such map at all.
     assert found == [
-        ("ptype", "hrrr", valid, 6), ("ptype", "gfs", valid, 9), ("ptype", "mrms", valid, 0)
+        ("ptype", "hrrr", valid, 6), ("ptype", "gfs", valid, 9), ("ptype", "asos", valid, 0)
     ]  # fmt: skip
 
 

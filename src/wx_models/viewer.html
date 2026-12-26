@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>January 25-26, 2026 storm</title>
-<meta name="claude:search" content="Maps of the U.S. winter storm of January 25-26, 2026. Step through the storm every 3 hours and compare precipitation totals and types from the MRMS analysis with HRRR and GFS forecasts of 6 to 48 hours, side by side, with station reports, clouds, pressure and freezing lines to switch on or off.">
+<meta name="claude:search" content="Maps of the U.S. winter storm of January 25-26, 2026. Step through the storm every 3 hours and compare HRRR and GFS forecasts of 6 to 48 hours with precipitation totals from the MRMS analysis and types from station reports, side by side, with clouds, pressure and freezing lines to switch on or off.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root { color-scheme: light dark; --bg: light-dark(#fff, #0e0e0e); --ink: light-dark(#111, #f2f2f2);
@@ -72,11 +72,10 @@ img { display: block; width: 100%; height: auto; background: #fff }
 </div>
 <details id="key">
   <summary>Tap a map to enlarge it. Tap here for the key.</summary>
-  <p id="key-stations">Stations: ● rain, ★ snow, ◆ freezing rain, ▲ ice pellets. Where many are close together, only
-  some are drawn.</p>
-  <p id="key-mrms">MRMS types: its flag only tells rain from snow. Freezing rain and ice pellets show as rain or snow, so
-  use the station markers for those. The flag leans partly on model temperatures. The map is blank where no radar covers.</p>
-  <p id="key-dry">Dry: small grey dots mark stations that reported none of these types.</p>
+  <p id="key-stations">Stations: ● rain, ★ snow, ◆ freezing rain, ▲ ice pellets, and on their own map
+  ✖ unknown or other types, such as hail, and small grey dots where it was dry. A station with a mix is marked with the icier type on top. Where many are close together, only some are drawn, but the
+  numbers in the legend count them all.</p>
+  <p id="key-dry">Dry: small grey dots mark stations that reported none of these types, on the model maps.</p>
   <p id="key-clouds">Clouds are for the end of the period, so rain that fell hours before may be where the clouds
   have left. On HRRR and GFS maps they are the model's cloud cover: the lighter, the more of the sky is covered. On
   MRMS maps they are a GOES satellite's infrared view: the lighter, the colder and higher the cloud's top. High clouds
@@ -88,7 +87,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
   <p id="key-length">A 12-hour total is from a forecast that started 12 hours before. GFS starts every 6 hours, and so do
   the HRRR runs that go past 18 hours. When no run has exactly the forecast length you pick, the map uses the next longer
   one: its last hours for a total, or the type at its end. The map's title says so. 48-hour maps are every 6 hours.</p>
-  <p>Times are Mountain time. Model runs are named by their start in UTC.</p>
+  <p>Times are in UTC (Z), with Mountain time in brackets.</p>
 </details>
 <main id="maps"></main>
 <script>
@@ -97,15 +96,15 @@ const plots = __PLOTS__;
 const bundles = __BUNDLES__;
 const names = {
   product: { accum: "Total", ptype: "Type" },
-  source: { mrms: "MRMS", hrrr: "HRRR", gfs: "GFS" },
+  source: { mrms: "MRMS", asos: "Stations", hrrr: "HRRR", gfs: "GFS" },
   overlays: { clouds: "Clouds", dry: "Dry", pressure: "Pressure", freezing: "Freezing" },
 };
 const el = id => document.getElementById(id);
 const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
 const time = v => Date.UTC(v.slice(0, 4), v.slice(4, 6) - 1, v.slice(6, 8), v.slice(9));
-const format = new Intl.DateTimeFormat("en-US",
-  { timeZone: "America/Denver", weekday: "short", month: "short", day: "numeric", hour: "numeric" });
-const dayHour = ms => format.format(ms);
+const day = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+const mountain = new Intl.DateTimeFormat("en-US", { timeZone: "America/Denver", hour: "numeric" });
+const dayHour = v => `${v.slice(9)}Z ${day.format(time(v)).replace(",", "")} (${mountain.format(time(v))} MT)`;
 
 const drawn = new Set(["clouds"]), hidden = new Set(), large = new Set();
 // A new version reloads the page, so remember what was being looked at.
@@ -120,8 +119,8 @@ const state = { product: has(before?.product) ? before.product : has("accum") ? 
 const choices = () => plots.filter(p => p.product === state.product);
 const find = (source, valid, fxx) => {
   const found = choices().filter(p => p.source === source && p.valid === valid);
-  // MRMS types are for the time itself, so they go with every length.
-  if (source === "mrms" && state.product === "ptype") return found[0];
+  // Reports are for the time itself, so they go with every length.
+  if (source === "asos") return found[0];
   // Where no run has this length, the next longer one stands in for the type.
   const reach = state.product === "ptype" ? 6 : 1;
   return found.filter(p => p.fxx >= fxx && p.fxx < +fxx + reach).sort((a, b) => a.fxx - b.fxx)[0];
@@ -154,13 +153,13 @@ function setImage(image, file) {
 
 // A length may not have a map for the wanted time. The closest is shown, and the wanted time is
 // kept, so that going back returns to it.
-let wanted = before?.wanted ?? time("20260126_00");
+let wanted = before?.wanted ?? time("20260125_12");
 function listTimes() {
   const fxx = el("fxx").value;
-  // MRMS types have no length, so a time is listed when a model has a map for it.
-  const sources = Object.keys(names.source).filter(key => state.product === "accum" || key !== "mrms");
+  // Reports have no length, so a time is listed when a model has a map for it.
+  const sources = Object.keys(names.source).filter(key => key !== "asos");
   const valids = [...new Set(choices().map(p => p.valid))].sort().filter(v => sources.some(key => find(key, v, fxx)));
-  el("valid").replaceChildren(...valids.map(v => new Option(dayHour(time(v)), v)));
+  el("valid").replaceChildren(...valids.map(v => new Option(dayHour(v), v)));
   if (valids.length) el("valid").value = valids.reduce((a, b) =>
     Math.abs(time(b) - wanted) < Math.abs(time(a) - wanted) ? b : a);
 }
@@ -249,15 +248,19 @@ function show() {
     el(`${id}-next`).disabled = el(id).selectedIndex === el(id).length - 1;
   }
   const valid = el("valid").value, fxx = el("fxx").value, all = choices();
-  for (const key of Object.keys(names.source)) el(`source-${key}`).setAttribute("aria-pressed", !hidden.has(key));
+  const inUse = Object.keys(names.source).filter(key => all.some(p => p.source === key));
+  for (const key of Object.keys(names.source)) {
+    el(`source-${key}`).hidden = !inUse.includes(key);
+    el(`source-${key}`).setAttribute("aria-pressed", !hidden.has(key));
+  }
   for (const key of Object.keys(names.overlays)) {
     const button = el(`overlays-${key}`);
     button.hidden = !all.some(p => p.overlays[key]);
     button.setAttribute("aria-pressed", drawn.has(key));
     el(`key-${key}`).hidden = button.hidden || !drawn.has(key);
   }
-  for (const id of ["key-stations", "key-mrms"]) el(id).hidden = state.product !== "ptype";
-  const shown = Object.keys(names.source).filter(key => !hidden.has(key));
+  el("key-stations").hidden = state.product !== "ptype";
+  const shown = inUse.filter(key => !hidden.has(key));
   const scrolled = new Map(shown.map(key => [key, el(`map-${key}`)?.scrollLeft ?? 0]));
   el("maps").replaceChildren(...shown.map(key => {
     const found = find(key, valid, fxx);

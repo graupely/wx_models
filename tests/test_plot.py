@@ -7,7 +7,7 @@ from cartopy.mpl.geoaxes import GeoAxes
 from matplotlib.image import imread
 
 from wx_models import plot
-from wx_models.plot import plot_accum, plot_ptype
+from wx_models.plot import plot_accum, plot_ptype, plot_stations
 
 VALID = datetime(2026, 2, 28, 18, tzinfo=timezone.utc)
 LATS = np.arange(60.0, 9.0, -10)
@@ -49,19 +49,23 @@ def test_dry_stations_are_drawn_apart(ptype_data):
     assert 20 < (dots > 0).sum() < 200
 
 
-def test_mrms_types_fill_the_map_and_stations_are_on_top(tmp_path, write_grib):
-    lats, lons = np.arange(50.0, 24, -0.25), np.arange(235.0, 292, 0.25)
-    flag = np.full((len(lats), len(lons)), 3)
-    write_grib(tmp_path / "mrms_ptype_20260228_18z.grib2", {"tp": flag}, lats, lons)
-    (tmp_path / "asos_20260228_18z.csv").write_text(
-        HEADER + "KAAA,2026-02-28T17:55:00+00:00,40,-100,KAAA 281755Z -FZRA RMK AO2\n"
-    )
-    path = plot_ptype("mrms", VALID, 0, tmp_path, tmp_path / "output")
-    assert path.name == "ptype_mrms_20260228_18z_f000.png"
-    pixels = imread(path)[:500, :, :3]  # without the legend
-    blue, red = ([int(c[i : i + 2], 16) / 255 for i in (1, 3, 5)] for c in ("#2563c9", "#b2182b"))
-    assert np.isclose(pixels, blue, atol=0.01).all(axis=-1).mean() > 0.3
-    assert 5 < np.isclose(pixels, red, atol=0.01).all(axis=-1).sum() < 200
+def test_station_map_shows_reports_and_dry_stations(tmp_path):
+    def draw(*reports):
+        rows = [f"KA{i:02},2026-02-28T17:55:00+00:00,{lat},-100,KA{i:02} 281755Z {weather} RMK AO2\n"
+                for i, (lat, weather) in enumerate(reports)]  # fmt: skip
+        (tmp_path / "asos_20260228_18z.csv").write_text(HEADER + "".join(rows))
+        return plot_stations(VALID, tmp_path, tmp_path / "output")
+
+    path = draw((40, "-FZRA"), (35, "CLR"))
+    assert path.name == "ptype_asos_20260228_18z_f000.png"
+    both = imread(path)[:500, :, :3]  # without the legend
+    red = [int("#b2182b"[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    assert 5 < np.isclose(both, red, atol=0.01).all(axis=-1).sum() < 200
+    purple = [int(plot.OTHER_COLOR[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    unknown = imread(draw((40, "UP"), (35, "RA UP")))[:500, :, :3]
+    assert 5 < np.isclose(unknown, purple, atol=0.01).all(axis=-1).sum() < 100  # only the first
+    changed = (imread(draw((40, "-FZRA")))[:500, :, :3] != both).any(axis=-1)
+    assert 5 < changed.sum() < 100  # only the dry station's dot
 
 
 def test_crowded_places_are_thinned():

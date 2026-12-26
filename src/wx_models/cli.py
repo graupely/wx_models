@@ -20,7 +20,7 @@ PLOT_WORKERS = 4
 START = datetime(2026, 1, 25, tzinfo=timezone.utc)
 CASE = [START + timedelta(hours=hours) for hours in range(0, 55, 3)]
 LENGTHS = (6, 12, 24, 48)
-# product, source, valid time, forecast length (0 for the type that MRMS analyzed)
+# product, source, valid time, forecast length (0 for the types that stations reported)
 Map = tuple[str, str, datetime, int]
 
 
@@ -52,7 +52,7 @@ def maps(args: argparse.Namespace) -> list[Map]:
                 continue
             found += [("ptype", name, valid, length) for name, length in leads.items()]
             found += [("accum", source, valid, fxx) for source in ("mrms", *leads)]
-        found.append(("ptype", "mrms", valid, 0))
+        found.append(("ptype", "asos", valid, 0))
     # Several lengths can share a map of types.
     return [item for item in dict.fromkeys(found) if item[0] in args.product]
 
@@ -72,9 +72,9 @@ def downloads(wanted: Iterable[Map], data: Path) -> list[Callable[[], object]]:
     """List the downloads that some maps need, each once."""
     jobs = {}
     for product, source, valid, fxx in wanted:
-        if product == "ptype" and source == "mrms":
-            jobs["ptype", valid] = partial(mrms.download_ptype, valid, data)
-        elif product == "ptype":
+        if source == "asos":
+            continue  # download() gets these, one at a time
+        if product == "ptype":
             for get in (models.download_ptype, models.download_weather):
                 jobs[get, source, valid, fxx] = partial(get, source, valid, fxx, data)
         elif source == "mrms":
@@ -102,14 +102,17 @@ def download(args: argparse.Namespace) -> bool:
 
 
 def plot(args: argparse.Namespace) -> bool:
-    from wx_models.plot import download_borders, plot_accum, plot_ptype
+    from wx_models.plot import download_borders, plot_accum, plot_ptype, plot_stations
 
     download_borders()
-    draw = {"ptype": plot_ptype, "accum": plot_accum}
+    def job(product: str, source: str, valid: datetime, fxx: int) -> tuple:
+        if source == "asos":
+            return plot_stations, valid
+        return {"ptype": plot_ptype, "accum": plot_accum}[product], source, valid, fxx
+
     with ProcessPoolExecutor(PLOT_WORKERS) as pool:
         futures = [
-            pool.submit(draw[product], *rest, args.data, args.output)
-            for product, *rest in maps(args)
+            pool.submit(*job(*item), args.data, args.output) for item in maps(args)
         ]
         done = [attempt(future.result) for future in futures]
     return all(done)

@@ -36,7 +36,7 @@ def test_site_bundles_maps_by_time_and_leaves_extras_apart(tmp_path):
     site.mkdir()
     (site / "old.bin").touch()
     short, long = "ptype_gfs_20260125_21z_f009", "accum_mrms_20260126_00z_f048"
-    analysis = "ptype_mrms_20260125_21z_f000"
+    analysis = "ptype_asos_20260125_21z_f000"
     for name in (short, f"{short}_pressure", long, f"{long}_clouds", analysis):
         Image.new("RGBA", (4, 4), (227, 26, 28, 255)).save(output / f"{name}.png")
 

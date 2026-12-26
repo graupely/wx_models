@@ -21,13 +21,7 @@ from matplotlib.patches import Patch
 from scipy.spatial import cKDTree
 
 from wx_models import asos, models, mrms, satellite
-from wx_models.categories import (
-    CATEGORIES,
-    DISPLAY_PRIORITY,
-    FREEZING_RAIN,
-    ICE_PELLETS,
-    dominant,
-)
+from wx_models.categories import CATEGORIES, DISPLAY_PRIORITY, OTHER, dominant
 from wx_models.clock import label
 from wx_models.models import MODELS
 
@@ -76,8 +70,10 @@ PTYPE_STYLE = {
     "Freezing Rain": ("#b2182b", "D", 65),
     "Ice Pellets": ("#ffb347", "^", 65),
 }
+OTHER_COLOR = "#7b3294"
 # Leave out what is closer than this, in points, to the same thing. Maps are 648 points wide.
 STATION_GAP = 9
+CLOSE_GAP = 5  # on the map of stations alone
 # NWS precipitation scale, inches. The last colour is for amounts above the last level.
 ACCUM_LEVELS = [0.01, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 20]
 ACCUM_COLORS = [
@@ -183,13 +179,15 @@ def _spread_out(ax, lons, lats, gap: float) -> np.ndarray:
     return keep
 
 
-def _draw_stations(ax, stations: pd.DataFrame, scale: float) -> None:
+def _draw_stations(
+    ax, stations: pd.DataFrame, scale: float, gap: float = STATION_GAP
+) -> None:
     """Mark the reported types, with fewer markers where stations with the same type crowd."""
     for category in reversed(DISPLAY_PRIORITY):
         color, marker, size = PTYPE_STYLE[category]
         reported = np.array([category in types for types in stations["types"]], dtype=bool)
         subset = stations[reported]
-        subset = subset[_spread_out(ax, subset["lon"], subset["lat"], STATION_GAP)]
+        subset = subset[_spread_out(ax, subset["lon"], subset["lat"], gap)]
         ax.scatter(
             subset["lon"],
             subset["lat"],
@@ -204,9 +202,11 @@ def _draw_stations(ax, stations: pd.DataFrame, scale: float) -> None:
         )
 
 
-def _draw_dry_stations(ax, stations: pd.DataFrame, scale: float) -> None:
+def _draw_dry_stations(
+    ax, stations: pd.DataFrame, scale: float, gap: float = STATION_GAP
+) -> None:
     dry = stations[np.array([not types for types in stations["types"]], dtype=bool)]
-    dry = dry[_spread_out(ax, dry["lon"], dry["lat"], STATION_GAP)]
+    dry = dry[_spread_out(ax, dry["lon"], dry["lat"], gap)]
     extent = ax.get_extent()
     ax.scatter(dry["lon"], dry["lat"], c="#555555", s=12 * scale, alpha=0.6, transform=PLATE)
     ax.set_extent(extent, crs=ax.projection)
@@ -318,11 +318,11 @@ def _model_clouds(
     return lambda lats, lons: (OVERCAST * look_up(cover, lats, lons, np.nan), text)
 
 
-def _add_legend(fig: Figure, ax, region: str, labels: dict[str, str], title: str) -> None:
+def _add_legend(fig: Figure, ax, region: str, labels: dict[str, str], title: str, *more) -> None:
     # Colorado fills its map, so its legend goes underneath.
     place = {"loc": "lower left"} if region == "us" else {"loc": "outside lower center", "ncol": 4}
     (ax if region == "us" else fig).legend(
-        handles=[Patch(color=PTYPE_STYLE[c][0], label=text) for c, text in labels.items()],
+        handles=[*(Patch(color=PTYPE_STYLE[c][0], label=text) for c, text in labels.items()), *more],
         **place,
         fontsize=9,
         title=title,
@@ -330,25 +330,18 @@ def _add_legend(fig: Figure, ax, region: str, labels: dict[str, str], title: str
 
 
 def plot_ptype(
-    source: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
+    model: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
 ) -> Path:
-    """Map the precipitation type of a model, or of MRMS, for which *fxx* is 0.
+    """Map a model's precipitation type.
 
     If ASOS reports were downloaded, the types they report are drawn on top. Stations without
-    precipitation, and a model's pressure and freezing lines, are saved as separate see-through
+    precipitation, pressure and freezing lines are saved as separate see-through
     images, for the viewer to put on top.
     """
-    labels = {category: category for category in CATEGORIES}
-    if source == "mrms":
-        lats, lons, flags = mrms.read_ptype(valid, data)
-        name, subtitle = "MRMS", "MRMS analysis, which only tells rain from snow"
-        for category in (FREEZING_RAIN, ICE_PELLETS):
-            labels[category] += " (stations only)"
-    else:
-        lats, lons, flags = models.read_ptype(source, valid, fxx, data)
-        name, subtitle = MODELS[source].name, _forecast(source, valid, fxx)
+    lats, lons, flags = models.read_ptype(model, valid, fxx, data)
+    name = MODELS[model].name
     area = REGIONS[region]
-    fig, ax = _map(f"Precipitation type at {label(valid)}\n{subtitle}", area)
+    fig, ax = _map(f"Precipitation type at {label(valid)}\n{_forecast(model, valid, fxx)}", area)
     map_lats, map_lons, types = _crop(area, lats, lons, dominant(flags))
     ax.pcolormesh(
         map_lons,
@@ -365,10 +358,10 @@ def plot_ptype(
         title = f"{name} (filled) and ASOS (markers)"
         stations = asos.read(valid, data)
         _draw_stations(ax, stations, area.marker_scale)
-    _add_legend(fig, ax, region, labels, title)
-    path = _save(fig, output, "ptype", source, valid, fxx, region)
-    if source != "mrms" and models.has_weather(source, valid, fxx, data):
-        lats, lons, fields = models.read_weather(source, valid, fxx, data)
+    _add_legend(fig, ax, region, {category: category for category in CATEGORIES}, title)
+    path = _save(fig, output, "ptype", model, valid, fxx, region)
+    if models.has_weather(model, valid, fxx, data):
+        lats, lons, fields = models.read_weather(model, valid, fxx, data)
         lats, lons, *values = _crop(area, lats, lons, *fields.values())
         fields = dict(zip(fields, values))
         levels = np.arange(900, 1100, area.pressure_step)
@@ -381,6 +374,25 @@ def plot_ptype(
         scale = area.marker_scale
         _save_overlay(fig, path, "dry", lambda ax: _draw_dry_stations(ax, stations, scale))
     return path
+
+
+def plot_stations(valid: datetime, data: Path, output: Path, region: str = "us") -> Path:
+    """Map the precipitation types that ASOS stations reported, and which stations were dry."""
+    stations, area = asos.read(valid, data), REGIONS[region]
+    fig, ax = _map(f"Precipitation type at {label(valid)}\nASOS station reports", area)
+    _draw_dry_stations(ax, stations, area.marker_scale, CLOSE_GAP)
+    # Automated stations often can't tell the type of light or mixed ice.
+    other = stations[[types == {OTHER} for types in stations["types"]]]
+    ax.scatter(other["lon"], other["lat"], c=OTHER_COLOR, marker="X", s=60 * area.marker_scale,
+               edgecolors="white", linewidths=0.8, transform=PLATE, zorder=8)  # fmt: skip
+    _draw_stations(ax, stations, area.marker_scale, CLOSE_GAP)
+    labels = {
+        category: f"{category}: {sum(category in types for types in stations['types'])}"
+        for category in CATEGORIES
+    }
+    unknown = Patch(color=OTHER_COLOR, label=f"Unknown or other: {len(other)}")
+    _add_legend(fig, ax, region, labels, "Stations reporting it", unknown)
+    return _save(fig, output, "ptype", "asos", valid, 0, region)
 
 
 def plot_accum(

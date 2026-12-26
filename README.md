@@ -1,12 +1,12 @@
 # wx_models: the storm of January 25-26, 2026
 
 This branch looks at one storm with parts of [wx_models](https://github.com/graupely/wx_models). It downloads and maps
-precipitation from the MRMS analysis and from HRRR and GFS forecasts, and builds a page to compare them side by side.
+precipitation from the MRMS analysis, station reports, and HRRR and GFS forecasts, and builds a page to compare them side by side.
 
-| Maps | MRMS | HRRR and GFS |
-|------|------|--------------|
-| `accum`: total | Multi-sensor analysis | Forecasts of 6, 12, 24 and 48 hours |
-| `ptype`: type, with ASOS reports on top | Precipitation flag: only rain or snow | The model's own flags |
+| Maps | Observed | HRRR and GFS forecasts of 6, 12, 24 and 48 hours |
+|------|----------|--------------------------------------------------|
+| `accum`: total | MRMS multi-sensor analysis | Total over the same hours |
+| `ptype`: type | ASOS station reports | The model's own flags, with the reports on top |
 
 ```bash
 pip install -e ".[dev]"
@@ -34,16 +34,14 @@ freezing lines on or off.
   title says so. The 48-hour maps are every 6 hours, as HRRR has none in between.
 - **Types** are those at the valid time. They can coincide at a station or grid point. Maps show one per point, in this
   order: freezing rain, ice pellets, snow, rain.
-- **MRMS types** come from its precipitation flag, which has values for kinds of rain and for snow, but none for freezing
-  rain or ice pellets. Those show as rain or snow, so compare the models with the stations there. MRMS partly
-  relies on model temperatures to tell rain from snow.
+- **Observed types** are from stations, not from MRMS: its precipitation flag has no freezing rain or ice pellets.
 - **ASOS reports** come from NOAA's hourly archive (GHCNh). Each station uses its report closest to the valid time, within
   20 minutes. Only stations marked AO2 are used, and only while their type and freezing rain sensors work. Markers
   are thinned out where stations with the same type crowd together.
 - **Clouds** are from the GOES-19 satellite in infrared on MRMS maps, and the model's own cloud cover on the others. They
   are for the end of the period.
 - **Pressure and freezing lines** are the model's own, smoothed over about 25 km.
-- **Times** on the maps and the page are Mountain time. Options, data files and the names of model runs use UTC.
+- **Times** are in UTC (Z) everywhere. The maps and the page add Mountain time in brackets.
 
 There are no scores yet. The main branch has them, with fronts, balloon soundings and profiles. The sources of its
 fronts and soundings only keep the last days, so they are not available for this storm.
