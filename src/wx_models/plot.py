@@ -51,7 +51,7 @@ REGIONS = {
     "west": Region(
         (-125, -102, 31.2, 49.2),
         ccrs.LambertConformal(-113.5, 40),
-        size=(7.5, 8.1),
+        size=(7, 7.6),
         margin=5,
         scored=True,
         marker_scale=0.7,

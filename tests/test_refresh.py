@@ -251,3 +251,13 @@ def test_only_old_downloads_are_deleted(tmp_path):
     os.utime(new, (NOW.timestamp(), NOW.timestamp()))
     assert module.remove_downloads(tmp_path, 1, NOW) == 4
     assert {path.name for path in tmp_path.iterdir()} == {"my_notes.csv", new.name}
+
+
+def test_past_maps_of_the_west_stop_where_hrrr_does():
+    pairs = [(NOW.replace(hour=18), 48), (NOW.replace(hour=18), 72)]
+    longest = {
+        (region, observed): max(item[3] for item in module.maps_for(pairs, observed) if item[4] == region)
+        for region in ("us", "west")
+        for observed in (True, False)
+    }
+    assert longest == {("us", True): 72, ("us", False): 72, ("west", True): 48, ("west", False): 72}

@@ -68,6 +68,9 @@ def maps_for(pairs: Iterable[tuple[datetime, int]], observed: bool) -> list[Map]
     for valid, fxx in pairs:
         leads = {name: models.lead(name, valid, fxx) for name in models.MODELS}
         for region in REGIONS:
+            # To leave room in the viewer, the West lacks past maps where only GFS goes.
+            if region == "west" and observed and fxx > HRRR_HOURS:
+                continue
             for source, length in leads.items():
                 if length:
                     found.append(("ptype", source, valid, length, region))
