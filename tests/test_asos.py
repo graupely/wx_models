@@ -91,8 +91,8 @@ def test_download_and_read(archive, serve, requests_mock, tmp_path):
         VALID: "MET45METAR KONE 281800Z -SN RMK AO2",
         VALID + timedelta(minutes=10): "72565 32966 62011 10039",
     }
-    serve(asos._file_url("USW1", 2026), yearly_file(1412, metars))
-    requests_mock.get(asos._file_url("USW2", 2026), status_code=404)
+    serve(asos.file_url("USW1", 2026), yearly_file(1412, metars))
+    requests_mock.get(asos.file_url("USW2", 2026), status_code=404)
 
     path = asos.download(VALID, tmp_path)
     assert path.read_text().splitlines()[1:] == [
@@ -107,18 +107,18 @@ def test_download_and_read(archive, serve, requests_mock, tmp_path):
 def test_midnight_at_new_year_needs_two_files(archive, serve, requests_mock, tmp_path):
     midnight = datetime(2026, 1, 1, tzinfo=timezone.utc)
     late = row(midnight - timedelta(minutes=7), "KONE 312353Z -SN RMK AO2")
-    serve(asos._file_url("USW1", 2025), f"STATION|Station_name|DATE\n{late}\n".encode())
+    serve(asos.file_url("USW1", 2025), f"STATION|Station_name|DATE\n{late}\n".encode())
     metars = {midnight + timedelta(minutes=10): "KONE 010010Z RA RMK AO2"}
-    serve(asos._file_url("USW1", 2026), yearly_file(24, metars))
+    serve(asos.file_url("USW1", 2026), yearly_file(24, metars))
     for year in (2025, 2026):
-        requests_mock.get(asos._file_url("USW2", year), status_code=404)
+        requests_mock.get(asos.file_url("USW2", year), status_code=404)
     asos.download(midnight, tmp_path)
     assert asos.read(midnight, tmp_path)["types"].tolist() == [{"Snow"}]
 
 
 def test_download_before_the_archive_catches_up(archive, serve, tmp_path):
     for station in ("USW1", "USW2"):
-        serve(asos._file_url(station, 2026), yearly_file(24))
+        serve(asos.file_url(station, 2026), yearly_file(24))
     with pytest.raises(ValueError, match="does not reach 2026-02-28 18 UTC yet"):
         asos.download(VALID, tmp_path)
     assert not list(tmp_path.iterdir())

@@ -20,10 +20,19 @@ from matplotlib.image import imsave
 from matplotlib.patches import Patch
 from scipy.spatial import cKDTree
 
-from wx_models import asos, models, mrms, satellite
-from wx_models.categories import CATEGORIES, DISPLAY_PRIORITY, OTHER, dominant
+from wx_models import amounts, asos, models, mrms, reports, satellite
+from wx_models.categories import (
+    CATEGORIES,
+    DISPLAY_PRIORITY,
+    FREEZING_RAIN,
+    ICE_PELLETS,
+    OTHER,
+    RAIN,
+    SNOW,
+    dominant,
+)
 from wx_models.clock import label
-from wx_models.models import MODELS
+from wx_models.models import MM_PER_INCH, MODELS
 
 PLATE = ccrs.PlateCarree()
 
@@ -74,6 +83,8 @@ OTHER_COLOR = "#7b3294"
 # Leave out what is closer than this, in points, to the same thing. Maps are 648 points wide.
 STATION_GAP = 9
 CLOSE_GAP = 5  # on the map of stations alone
+# Category -> the start of the names of its maps of amounts
+AMOUNT_NAMES = {RAIN: "rain", SNOW: "snow", FREEZING_RAIN: "zr", ICE_PELLETS: "ip"}
 # NWS precipitation scale, inches. The last colour is for amounts above the last level.
 ACCUM_LEVELS = [0.01, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 20]
 ACCUM_COLORS = [
@@ -395,6 +406,60 @@ def plot_stations(valid: datetime, data: Path, output: Path, region: str = "us")
     return _save(fig, output, "ptype", "asos", valid, 0, region)
 
 
+def _draw_amounts(fig: Figure, ax, lats, lons, precip: np.ndarray) -> None:
+    """Color the precipitation in inches, with its scale under the map."""
+    mesh = ax.pcolormesh(
+        lons,
+        lats,
+        np.ma.masked_less(np.ma.masked_invalid(precip), ACCUM_LEVELS[0]),
+        cmap=ListedColormap(ACCUM_COLORS),
+        norm=BoundaryNorm(ACCUM_LEVELS, len(ACCUM_COLORS), extend="max"),
+        shading="nearest",
+        transform=PLATE,
+        zorder=2,
+    )
+    colorbar = fig.colorbar(
+        mesh,
+        ax=ax,
+        orientation="horizontal",
+        ticks=ACCUM_LEVELS,
+        format="%g",
+        aspect=45,
+        label="Precipitation (inches)",
+    )
+    colorbar.ax.tick_params(labelsize=9)
+
+
+def plot_amount(
+    category: str, source: str, valid: datetime, fxx: int, data: Path, output: Path
+) -> Path:
+    """Map the precipitation of one type over the *fxx* hours before *valid*, as liquid.
+
+    *source* is ``observed`` for the estimate, ``hrrr`` for HRRR's microphysics or ``flags``
+    for HRRR's total split by its type flags.
+    """
+    area = REGIONS["us"]
+    if source == "observed":
+        lats, lons, parts = reports.read_estimate(valid, fxx, data)
+        lons, lats = np.meshgrid(lons, lats)
+        subtitle = "Observed estimate: MRMS split by the types that stations reported"
+    else:
+        lats, lons, _ = models.read_accum("hrrr", valid, fxx, data)
+        way = {"hrrr": "microphysics", "flags": "flags"}[source]
+        parts = amounts.read(way, valid, fxx, data)
+        subtitle = f"{_forecast('hrrr', valid, fxx)}, by its {way.replace('flags', 'type flags')}"
+    fig, ax = _map(f"{fxx}-hour {category.lower()} to {label(valid)}\n{subtitle}", area)
+    if source == "observed":
+        rest = sum(parts[name] for name in CATEGORIES)
+        unknown = np.nan_to_num(parts["Unknown"])
+        untyped = (unknown > ACCUM_LEVELS[0] * MM_PER_INCH) & (unknown > np.nan_to_num(rest))
+        grey = _crop(area, lats, lons, untyped)
+        ax.pcolormesh(*grey[1::-1], np.ma.masked_equal(grey[2], False), shading="nearest",
+                      cmap=ListedColormap(["#b8b8b8"]), transform=PLATE, zorder=1.5)  # fmt: skip
+    _draw_amounts(fig, ax, *_crop(area, lats, lons, parts[category] / MM_PER_INCH))
+    return _save(fig, output, AMOUNT_NAMES[category], source, valid, fxx, "us")
+
+
 def plot_accum(
     source: str, valid: datetime, fxx: int, data: Path, output: Path, region: str = "us"
 ) -> Path:
@@ -417,26 +482,7 @@ def plot_accum(
     if lats.ndim == 1:
         lons, lats = np.meshgrid(lons, lats)
     lats, lons, precip = _crop(area, lats, lons, precip)
-    mesh = ax.pcolormesh(
-        lons,
-        lats,
-        np.ma.masked_less(np.ma.masked_invalid(precip), ACCUM_LEVELS[0]),
-        cmap=ListedColormap(ACCUM_COLORS),
-        norm=BoundaryNorm(ACCUM_LEVELS, len(ACCUM_COLORS), extend="max"),
-        shading="nearest",
-        transform=PLATE,
-        zorder=2,
-    )
-    colorbar = fig.colorbar(
-        mesh,
-        ax=ax,
-        orientation="horizontal",
-        ticks=ACCUM_LEVELS,
-        format="%g",
-        aspect=45,
-        label="Precipitation (inches)",
-    )
-    colorbar.ax.tick_params(labelsize=9)
+    _draw_amounts(fig, ax, lats, lons, precip)
     path = _save(fig, output, "accum", source, valid, fxx, region)
     clouds = None
     if source == "mrms":

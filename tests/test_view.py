@@ -15,6 +15,7 @@ def test_build_page(tmp_path):
     assert '"source":"hrrr"' in text
     assert "other.png" not in text
     assert "__PLOTS__" not in text and "__BUNDLES__" not in text
+    assert "const compared = null;" in text
 
 
 def test_no_plots(tmp_path):

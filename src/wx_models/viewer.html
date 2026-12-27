@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>January 25-26, 2026 storm</title>
-<meta name="claude:search" content="Maps of the U.S. winter storm of January 25-26, 2026. Step through the storm every 3 hours and compare HRRR and GFS forecasts of 6 to 48 hours with precipitation totals from the MRMS analysis and types from station reports, side by side, with clouds, pressure and freezing lines to switch on or off.">
+<meta name="claude:search" content="Maps of the U.S. winter storm of January 25-26, 2026. Step through the storm every 3 hours and compare HRRR and GFS forecasts of 6 to 48 hours with precipitation totals from the MRMS analysis and types from station reports, side by side, with HRRR amounts of rain, snow, freezing rain and ice pellets, clouds, pressure and freezing lines to switch on or off.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root { color-scheme: light dark; --bg: light-dark(#fff, #0e0e0e); --ink: light-dark(#111, #f2f2f2);
@@ -36,7 +36,14 @@ button:disabled { opacity: .35; cursor: default }
 .map button:focus-visible { outline-offset: -3px }
 img { display: block; width: 100%; height: auto; background: #fff }
 .map img + img { position: absolute; inset: 0; background: none }
-#maps p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
+#maps > p { margin: 0; padding: 24px 0; border-top: 1px solid var(--line) }
+#comparison { grid-column: 1 / -1; max-width: 760px; overflow-x: auto }
+#comparison h2 { font-size: 16px; margin: 8px 0 0 }
+#comparison p { margin: 6px 0; font-size: 14px }
+#comparison table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums }
+#comparison td, #comparison th { padding: 7px 4px; text-align: right; font-weight: 400; border-bottom: 1px solid var(--line) }
+#comparison th:first-child { text-align: left }
+#comparison .picked > * { font-weight: 700 }
 @media (max-width: 600px) {
   h1 { padding: 10px 12px 2px }
   header { padding: 6px 12px; gap: 6px }
@@ -47,7 +54,11 @@ img { display: block; width: 100%; height: auto; background: #fff }
   #switches fieldset { width: 100% }
   #switches button { flex: 1; padding: 0 6px }
   #maps { padding: 8px 0 }
-  #maps p { padding: 16px 12px }
+  #maps > p { padding: 16px 12px }
+  #product { flex-wrap: wrap }
+  #product button { flex: 1 1 30%; font-size: 15px }
+  #comparison { padding: 0 12px 24px }
+  #comparison table { font-size: 13px }
 }
 </style>
 </head>
@@ -84,6 +95,12 @@ img { display: block; width: 100%; height: auto; background: #fff }
   <p id="key-pressure">Pressure: the model's sea level pressure, every 4 mb.</p>
   <p id="key-freezing">Freezing: the model's 0°C lines, solid black at 2 m and dashed pink at 850 mb. The pink line is
   left out where the ground is above 850 mb.</p>
+  <p id="key-amounts">Amounts of one type are liquid, not snow depth or ice thickness. Observed is an estimate: each hour of
+  MRMS split by the types that the closest stations with an observer reported, as automated stations cannot recognise ice
+  pellets. At night few stations have one, so it is blurry. It is grey where no station was close enough.
+  HRRR is split by its microphysics: its own snow and freezing rain totals, its graupel as ice pellets where the ground
+  is freezing with warmer air above, and the rest as rain. HRRR flags splits each hour of its total by its type
+  flags instead. Where the two differ, its flags and its microphysics disagree. These maps are every 6 hours.</p>
   <p id="key-length">A 12-hour total is from a forecast that started 12 hours before. GFS starts every 6 hours, and so do
   the HRRR runs that go past 18 hours. When no run has exactly the forecast length you pick, the map uses the next longer
   one: its last hours for a total, or the type at its end. The map's title says so. 48-hour maps are every 6 hours.</p>
@@ -94,9 +111,10 @@ img { display: block; width: 100%; height: auto; background: #fff }
 {
 const plots = __PLOTS__;
 const bundles = __BUNDLES__;
+const compared = __COMPARED__;
 const names = {
-  product: { accum: "Total", ptype: "Type" },
-  source: { mrms: "MRMS", asos: "Stations", hrrr: "HRRR", gfs: "GFS" },
+  product: { accum: "Total", ptype: "Type", rain: "Rain", snow: "Snow", zr: "Freezing rain", ip: "Ice pellets" },
+  source: { mrms: "MRMS", asos: "Stations", observed: "Observed", hrrr: "HRRR", flags: "HRRR flags", gfs: "GFS" },
   overlays: { clouds: "Clouds", dry: "Dry", pressure: "Pressure", freezing: "Freezing" },
 };
 const el = id => document.getElementById(id);
@@ -114,6 +132,8 @@ const memory = {
 };
 const before = memory.get("shown");
 const has = product => plots.some(p => p.product === product);
+// Maps of one type's amount, and its name in the comparison.
+const amounts = { rain: "Rain", snow: "Snow", zr: "Freezing Rain", ip: "Ice Pellets" };
 const state = { product: has(before?.product) ? before.product : has("accum") ? "accum" : "ptype" };
 
 const choices = () => plots.filter(p => p.product === state.product);
@@ -239,6 +259,30 @@ function drawMap(key, { file, overlays }) {
   return box;
 }
 
+// How HRRR's amounts compare with what was observed, for the maps on show.
+const inches = value => value.toFixed(value < 9.95 ? 1 : 0);
+function drawComparison(valid, fxx) {
+  const found = compared?.windows[valid]?.[fxx];
+  if (!found) return [];
+  const { stations, overlap } = found, box = make("section"), table = make("table");
+  const row = (cells, tag) => { const line = make("tr"); line.append(...cells.map((text, i) => make(i ? tag : "th", text))); return line; };
+  box.id = "comparison";
+  table.append(row(["", "Gauges", "MRMS", "HRRR", "HRRR flags", "Overlap"], "th"));
+  for (const type of Object.values(amounts)) {
+    const at = stations[type], few = at.hours < compared.least, share = overlap.microphysics[type];
+    const line = row([type.replace(/ (.)/, (_, c) => ` ${c.toLowerCase()}`), ...["observed", "mrms", "microphysics", "flags"].map(key => few ? "–" : inches(at[key])),
+      share == null ? "–" : `${Math.round(share * 100)}%`], "td");
+    if (type === amounts[state.product]) line.className = "picked";
+    table.append(line);
+  }
+  table.append(row(["Unknown type", inches(stations.Unknown.observed), inches(stations.Unknown.mrms), "", "", ""], "td"));
+  box.append(make("h2", `HRRR at ${stations.stations} stations`),
+    make("p", `Inches of liquid, added up over the stations, in the ${fxx} hours to ${dayHour(valid)}. Only hours with an observer and a working gauge count.`),
+    table,
+    make("p", "Gauges catch too little snow, so MRMS at the same places is the fairer check. Precipitation of an unknown type was mostly in the ice area, so freezing rain and ice pellets were more than their rows say. Overlap is the share of the observed and HRRR maps that is in the same places."));
+  return [box];
+}
+
 function show() {
   for (const button of el("product").children)
     button.setAttribute("aria-pressed", button.id === `product-${state.product}`);
@@ -260,12 +304,13 @@ function show() {
     el(`key-${key}`).hidden = button.hidden || !drawn.has(key);
   }
   el("key-stations").hidden = state.product !== "ptype";
+  el("key-amounts").hidden = !(state.product in amounts);
   const shown = inUse.filter(key => !hidden.has(key));
   const scrolled = new Map(shown.map(key => [key, el(`map-${key}`)?.scrollLeft ?? 0]));
   el("maps").replaceChildren(...shown.map(key => {
     const found = find(key, valid, fxx);
     return found ? drawMap(key, found) : make("p", `There is no ${names.source[key]} map for this time.`);
-  }));
+  }), ...(state.product in amounts ? drawComparison(valid, fxx) : []));
   for (const [key, left] of scrolled) if (el(`map-${key}`)) el(`map-${key}`).scrollLeft = left;
   // Fetch the maps for the times on either side, so stepping feels immediate.
   for (const by of [-1, 1]) {

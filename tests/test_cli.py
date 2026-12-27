@@ -86,3 +86,13 @@ def test_plot_says_what_was_not_downloaded(tmp_path, monkeypatch, capsys):
     errors = capsys.readouterr().err
     assert "gfs_rate_20260125_12z_f006.grib2 not found" in errors
     assert "mrms_accum_20260125_18z_06h.grib2 not found" in errors
+
+
+def test_amounts_are_every_six_hours():
+    args = cli.build_parser().parse_args(["plot"])
+    windows = cli.amount_windows(args)
+    assert len(windows) == 40
+    runs = cli.runs(windows)
+    assert runs[START := datetime(2026, 1, 25, tzinfo=timezone.utc)] == [6, 12, 24, 48]
+    hours = cli.observed_hours(windows)
+    assert (hours[0], len(hours)) == (START - timedelta(hours=47), 102)

@@ -113,7 +113,7 @@ def _path(data: Path, model: str, valid: datetime, fxx: int, product: str) -> Pa
     return data / f"{model}_{product}_{run:%Y%m%d_%H}z_f{fxx:03d}.grib2"
 
 
-def _download(url: str, fields: Sequence[str], path: Path) -> Path:
+def download_fields(url: str, fields: Sequence[str], path: Path) -> Path:
     """Save only the named fields, not the whole file. Reuse the file if present."""
     if path.exists():
         return path
@@ -143,7 +143,7 @@ def rate_blocks(fxx: int) -> list[tuple[int, int]]:
 def download_ptype(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
     fields = [f"{name}:surface:{fxx} hour fcst" for name, _ in PTYPE_FIELDS.values()]
-    return _download(url, fields, _path(data, model, valid, fxx, "ptype"))
+    return download_fields(url, fields, _path(data, model, valid, fxx, "ptype"))
 
 
 def download_weather(model: str, valid: datetime, fxx: int, data: Path) -> Path:
@@ -156,20 +156,20 @@ def download_weather(model: str, valid: datetime, fxx: int, data: Path) -> Path:
         "PRES:surface",
     )
     fields = [f"{name}:{fxx} hour fcst" for name in names]
-    return _download(url, fields, _path(data, model, valid, fxx, "weather"))
+    return download_fields(url, fields, _path(data, model, valid, fxx, "weather"))
 
 
 def download_clouds(model: str, valid: datetime, fxx: int, data: Path) -> Path:
     """Download the total cloud cover at the valid time."""
     url = MODELS[model].url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
     fields = [f"TCDC:entire atmosphere:{fxx} hour fcst"]
-    return _download(url, fields, _path(data, model, valid, fxx, "clouds"))
+    return download_fields(url, fields, _path(data, model, valid, fxx, "clouds"))
 
 
-def _total_field(fxx: int) -> str:
-    """Return the index name of the precipitation over the whole forecast."""
+def total_field(name: str, fxx: int) -> str:
+    """Return the index name of something that adds up over the whole forecast."""
     period = f"0-{fxx // 24} day" if fxx % 24 == 0 else f"0-{fxx} hour"
-    return f"APCP:surface:{period} acc fcst"
+    return f"{name}:surface:{period} acc fcst"
 
 
 def _periods(
@@ -201,9 +201,9 @@ def download_accum(
     run, start, end = _periods(model, valid, hours, length)
     rate_url = MODELS[model].rate_url
     return [
-        _download(
+        download_fields(
             (rate_url or MODELS[model].url).format(run=run, fxx=last),
-            [f"PRATE:surface:{first}-{last} hour ave fcst" if rate_url else _total_field(last)],
+            [f"PRATE:surface:{first}-{last} hour ave fcst" if rate_url else total_field("APCP", last)],
             _total_path(model, run, last, data),
         )
         for _, first, last in _parts(model, start, end)
@@ -213,6 +213,19 @@ def download_accum(
 def _total_path(model: str, run: datetime, fxx: int, data: Path) -> Path:
     product = "rate" if MODELS[model].rate_url else "accum"
     return _path(data, model, run + timedelta(hours=fxx), fxx, product)
+
+
+def read_messages(path: Path) -> list[np.ndarray]:
+    """Return the 2-D fields in a file, in the order that they were asked for."""
+    import eccodes
+
+    fields = []
+    with existing(path).open("rb") as file:
+        while (message := eccodes.codes_grib_new_from_file(file)) is not None:
+            rows = eccodes.codes_get(message, "Nj")
+            fields.append(eccodes.codes_get_values(message).reshape(rows, -1))
+            eccodes.codes_release(message)
+    return fields
 
 
 def _read(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:

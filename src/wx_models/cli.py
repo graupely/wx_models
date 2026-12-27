@@ -11,9 +11,10 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from wx_models import asos, models, mrms, satellite
+from wx_models import amounts, asos, models, mrms, reports, satellite
+from wx_models.categories import CATEGORIES
 
-PRODUCTS = ("ptype", "accum")
+PRODUCTS = ("ptype", "accum", "amounts")
 DOWNLOAD_WORKERS = 8
 PLOT_WORKERS = 4
 # The two days in every time zone of the lower 48 states, in UTC.
@@ -57,6 +58,33 @@ def maps(args: argparse.Namespace) -> list[Map]:
     return [item for item in dict.fromkeys(found) if item[0] in args.product]
 
 
+def amount_windows(args: argparse.Namespace) -> list[tuple[datetime, int]]:
+    """List the valid times and lengths of the maps of each type's amount.
+
+    They are for every 6 hours, when HRRR has a forecast of every length.
+    """
+    if "amounts" not in args.product:
+        return []
+    return [
+        (valid, fxx)
+        for valid in args.valid
+        for fxx in args.fxx
+        if valid.hour % 6 == 0 and models.MODELS["hrrr"].has(valid, fxx)
+    ]
+
+
+def runs(windows: Iterable[tuple[datetime, int]]) -> dict[datetime, list[int]]:
+    """Return the lengths that are needed of each run."""
+    found = {}
+    for valid, fxx in windows:
+        found.setdefault(valid - timedelta(hours=fxx), set()).add(fxx)
+    return {run: sorted(lengths) for run, lengths in sorted(found.items())}
+
+
+def observed_hours(windows: Iterable[tuple[datetime, int]]) -> list[datetime]:
+    return sorted({valid - timedelta(hours=back) for valid, fxx in windows for back in range(fxx)})
+
+
 def attempt(job: Callable[[], object]) -> bool:
     """Run one job. If it fails, say why and let the others carry on."""
     try:
@@ -92,13 +120,57 @@ def downloads(wanted: Iterable[Map], data: Path) -> list[Callable[[], object]]:
 
 
 def download(args: argparse.Namespace) -> bool:
-    wanted = maps(args)
+    wanted, windows = maps(args), amount_windows(args)
+    jobs = downloads(wanted, args.data)
+    for run, lengths in runs(windows).items():
+        for fxx in range(1, max(lengths) + 1):
+            jobs.append(partial(amounts.download_hour, run, fxx, args.data))
+    for valid, fxx in windows:  # their grid is that of the amounts
+        jobs.append(partial(models.download_accum, "hrrr", valid, fxx, args.data))
+    hours = observed_hours(windows)
+    jobs += [partial(mrms.download_accum, end, 1, args.data) for end in hours]
     with ThreadPoolExecutor(DOWNLOAD_WORKERS) as pool:
-        done = list(pool.map(attempt, downloads(wanted, args.data)))
+        done = list(pool.map(attempt, jobs))
+    if hours:
+        start = hours[0] - timedelta(hours=1)
+        done.append(attempt(partial(reports.download, start, hours[-1], args.data)))
     # One at a time, as each asks for about 2,000 files at once.
     for valid in sorted({valid for product, _, valid, _ in wanted if product == "ptype"}):
         done.append(attempt(partial(asos.download, valid, args.data)))
     return all(done)
+
+
+def _amount_jobs(args: argparse.Namespace, pool: ProcessPoolExecutor) -> list[bool]:
+    """Work out the amounts of each type, compare them with what was observed, and map them."""
+    from wx_models import compare
+    from wx_models.plot import plot_amount
+
+    windows = amount_windows(args)
+    if not windows:
+        return []
+    hourly = reports.hourly(args.data)
+    by_hour = dict(tuple(hourly.groupby("end")))
+    jobs = [pool.submit(amounts.add_up, *run, args.data) for run in runs(windows).items()]
+    jobs += [
+        pool.submit(reports.estimate_hour, end, by_hour[end], args.data)
+        for end in observed_hours(windows)
+    ]
+    done = [attempt(job.result) for job in jobs]
+    if not all(done):
+        return [False]
+    hourly["mrms"] = reports.mrms_at(hourly, args.data)
+    compared = [
+        pool.submit(compare.compare_run, *run, hourly, args.data)
+        for run in runs(windows).items()
+    ]
+    compare.save_all([job.result() for job in compared], args.output)
+    jobs = [
+        pool.submit(plot_amount, category, source, *window, args.data, args.output)
+        for window in windows
+        for category in CATEGORIES
+        for source in ("observed", "hrrr", "flags")
+    ]
+    return [attempt(job.result) for job in jobs]
 
 
 def plot(args: argparse.Namespace) -> bool:
@@ -114,7 +186,7 @@ def plot(args: argparse.Namespace) -> bool:
         futures = [
             pool.submit(*job(*item), args.data, args.output) for item in maps(args)
         ]
-        done = [attempt(future.result) for future in futures]
+        done = [attempt(future.result) for future in futures] + _amount_jobs(args, pool)
     return all(done)
 
 
@@ -145,7 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
     times.add_argument("--fxx", type=parse_count, nargs="+", default=LENGTHS, metavar="HOURS",
                        help="forecast lengths, also the accumulation period (default: 6 12 24 48)")
     times.add_argument("--product", nargs="+", default=PRODUCTS, choices=PRODUCTS,
-                       help="default: both")
+                       help="default: all")
     times.add_argument("--data", type=Path, default=Path("data"))
     output = argparse.ArgumentParser(add_help=False)
     output.add_argument("--output", type=Path, default=Path("output"))

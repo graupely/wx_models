@@ -67,7 +67,7 @@ def types_in_metar(metar: str) -> frozenset[str] | None:
     return decode_metar(body)
 
 
-def _file_url(station: str, year: int) -> str:
+def file_url(station: str, year: int) -> str:
     return f"{ARCHIVE_URL}/access/by-year/{year}/psv/GHCNh_{station}_{year}.psv"
 
 
@@ -127,6 +127,11 @@ def _report(station: dict[str, str], when: datetime, text: str) -> list[tuple]:
     return [(station["ICAO"], when.isoformat(), *position, match[0].strip())]
 
 
+def parse_row(station: dict[str, str], row: bytes) -> list[tuple]:
+    """Return one row to save from a row of the archive, or nothing if it holds no METAR."""
+    return _report(station, _time(row), row.decode(errors="replace").replace("|", "\n"))
+
+
 def _recent_entries(session: requests.Session, ids: list[str], valid: datetime) -> list[dict]:
     """Return every report from some stations in the hour around one time."""
     params = {
@@ -176,7 +181,7 @@ def _station_reports(
     start, end = valid - WINDOW, valid + WINDOW
     rows = []
     for year in range(start.year, end.year + 1):  # two files around midnight on 1 January
-        url = _file_url(station["GHCN_ID"], year)
+        url = file_url(station["GHCN_ID"], year)
         try:
             found, goes_on = rows_between(session, url, start, end)
         except requests.HTTPError as error:
@@ -189,7 +194,7 @@ def _station_reports(
     return [
         report
         for row in rows
-        for report in _report(station, _time(row), row.decode(errors="replace").replace("|", "\n"))
+        for report in parse_row(station, row)
     ]
 
 
