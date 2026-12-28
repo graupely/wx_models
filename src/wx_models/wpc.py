@@ -20,6 +20,8 @@ HIGH_RESOLUTION = "ASUS02"
 INTERVAL = timedelta(hours=3)
 
 _WRITTEN = re.compile(r"^(\d{3,4} [AP]M) E[SD]T \w{3} (\w{3} \d{1,2} \d{4})\s*$", re.MULTILINE)
+# A high or low whose pressure was left out, such as "xxx 3091231".
+_NO_PRESSURE = re.compile(rb"\bx+\s+\d+\b", re.IGNORECASE)
 
 
 def analysis_time(valid: datetime) -> datetime:
@@ -76,6 +78,6 @@ def read(valid: datetime, data: Path) -> pd.DataFrame:
     """
     from metpy.io import parse_wpc_surface_bulletin
 
-    text = existing(_path(data, valid)).read_bytes()
+    text = _NO_PRESSURE.sub(b"", existing(_path(data, valid)).read_bytes())
     when = analysis_time(valid).astimezone(timezone.utc)
     return parse_wpc_surface_bulletin(io.BytesIO(text), year=when.year)

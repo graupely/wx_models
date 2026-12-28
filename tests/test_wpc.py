@@ -73,3 +73,11 @@ def test_no_analysis(tmp_path, requests_mock):
     with pytest.raises(ValueError, match="no WPC front analysis for 2026-02-28 18 UTC"):
         wpc.download(VALID, tmp_path)
     assert not wpc.available(VALID, tmp_path)
+
+
+def test_read_leaves_out_a_center_without_pressure(tmp_path, requests_mock):
+    text = BULLETIN.format(written="233 PM", low=990).replace("4020705", "4020705 xxx 3091231")
+    serve(requests_mock, ("a", "ASUS02", 18, text))
+    wpc.download(VALID, tmp_path)
+    analysis = wpc.read(VALID, tmp_path)
+    assert analysis["feature"].tolist() == ["HIGH", "LOW", "COLD", "TROF"]
