@@ -108,7 +108,8 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - **The airport chart** shows the last day of reports and 2 days of forecasts, at the nearest grid
   point. If the model's ground there is more than 100 m off, it uses the one of the 4 points around
   the airport that is closest in height. GFS values are from its 13 km file, except gusts, which
-  only the 0.25 degree file has. A gauge without a heater can miss snow until it melts.
+  only the 0.25 degree file has. A gauge without a heater can miss snow until it melts. Its zoom to the
+  next 12 hours has only the newest HRRR run.
 - **Profiles at stations** are 6 and 12-hour forecasts, shown on the Analysis type map every 3
   hours. GFS has none for 03, 09, 15 and 21 UTC, so its 9 and 15-hour ones are used and labelled. They are for stations that reported a type HRRR or GFS did not have, for those between
   -3 and 3 °C where both were right, and for the airport. Dry stations where a model had

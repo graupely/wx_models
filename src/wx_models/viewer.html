@@ -64,6 +64,7 @@ img { display: block; width: 100%; height: auto; background: #fff }
 #each-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 14px; font-variant-numeric: tabular-nums }
 #each-reading span { min-width: 250px }
 #airport, #scores { padding: 12px 16px 32px; max-width: 1100px }
+#span { margin-top: 12px }
 #airport h1 { font-size: 22px; line-height: 1.2; margin: 0 }
 #airport h2, #scores h2 { font-size: 16px; margin: 20px 0 0 }
 #airport p, #scores p { margin: 6px 0; font-size: 14px }
@@ -212,13 +213,17 @@ img { display: block; width: 100%; height: auto; background: #fff }
   <p id="latest"></p>
   <p id="low"></p>
   <p id="high"></p>
+  <fieldset id="span" aria-label="Hours to chart">
+    <button id="span-days">3 days</button>
+    <button id="span-hours">Next 12 hours</button>
+  </fieldset>
   <p id="runs"></p>
   <div id="legend" class="legend"></div>
   <div id="reading" aria-live="polite"></div>
   <div id="charts"></div>
   <p>The model values are for the nearest grid point at about the airport's height. The airport's gauge can miss snow as it falls and
   record it later, when it melts.</p>
-  <details id="values" class="numbers"><summary>Show the numbers, every 3 hours</summary><div></div></details>
+  <details id="values" class="numbers"><summary></summary><div></div></details>
 </section>
 <script>
 {
@@ -247,6 +252,7 @@ const format = options => {
 const dayHour = format({ weekday: "short", month: "short", day: "numeric", hour: "numeric" });
 const monthDay = format({ month: "short", day: "numeric" });
 const shortHour = format({ weekday: "short", hour: "numeric" });
+const hourOnly = format({ hour: "numeric" });
 const mountainHour = format({ hour: "2-digit", hourCycle: "h23" });
 const dayMinute = format({ weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 const localHour = ms => +format({ hour: "numeric", hourCycle: "h23" })(ms);
@@ -1110,10 +1116,22 @@ const wind = row => row?.wind == null ? "–" : row.wind < 1 ? "calm"
   : `${compass(row.dir)} ${Math.round(row.wind)}${row.gust > row.wind + 3 ? `, gust ${Math.round(row.gust)}` : ""}`.trim();
 const degrees = row => row?.temp == null ? "–" : `${Math.round(row.temp)}°F`;
 const inches = value => value == null ? "–" : value > 0 && value < 0.01 ? "<0.01 in" : `${value.toFixed(2)} in`;
-let start, end, now, picked;
+let start, end, now, picked, zoomed = memory.get("zoomed") === true, shown = [];
 if (airport) {
-  now = airport.now * 1000; start = now - 24 * HOUR; end = now + 48 * HOUR; picked = Math.round(now / HOUR) * HOUR;
   for (const rows of Object.values(airport.series)) for (const row of rows) row.ms = row.time * 1000;
+  now = airport.now * 1000;
+  setSpan(zoomed);
+  el("span-days").addEventListener("click", () => { setSpan(false); drawAirport(); });
+  el("span-hours").addEventListener("click", () => { setSpan(true); drawAirport(); });
+}
+// The next hours are from HRRR alone, as its runs are the newest. They start and end at a whole hour.
+function setSpan(zoom) {
+  zoomed = zoom;
+  memory.set("zoomed", zoom);
+  shown = zoom ? ["hrrr"] : Object.keys(lines);
+  start = zoom ? Math.floor(now / HOUR) * HOUR : now - 24 * HOUR;
+  end = zoom ? Math.round(now / HOUR + 12) * HOUR : now + 48 * HOUR;
+  picked = zoom ? Math.ceil(now / HOUR) * HOUR : Math.round(now / HOUR) * HOUR;
 }
 const inRange = key => airport.series[key].filter(row => row.ms >= start - HOUR && row.ms <= end);
 function at(key, ms, field = "temp") {
@@ -1124,7 +1142,7 @@ function at(key, ms, field = "temp") {
 function read() {
   const table = document.createElement("table");
   table.append(cells(document.createElement("tr"), [dayHour(picked), "Temp", "Wind, mph", "Precip"], "th"));
-  for (const key of Object.keys(lines)) table.append(cells(document.createElement("tr"),
+  for (const key of shown) table.append(cells(document.createElement("tr"),
     [lines[key], degrees(at(key, picked)), wind(at(key, picked, "wind")), inches(at(key, picked, "precip")?.precip)]));
   el("reading").replaceChildren(table);
 }
@@ -1148,14 +1166,18 @@ function drawAirport() {
   el("latest").textContent = last ? `${degrees(last)}, wind ${wind(last)}${last.wind >= 1 ? " mph" : ""}. Reported ${dayMinute(last.ms)}.` : "There are no recent reports.";
   el("low").textContent = `Overnight low predicted: ${predicted(nights, (a, b) => a < b)}.`;
   el("high").textContent = `Daytime high predicted: ${predicted(days, (a, b) => a > b)}.`;
-  const runs = key => !airport.runs[key].length ? "" : airport.runs[key].map(run => String(new Date(run * 1000).getUTCHours()).padStart(2, "0")).join(" and ")
-    + (airport.runs[key].length > 1 ? " UTC runs" : " UTC run");
-  el("runs").textContent = `Updated ${dayMinute(now)}. ${["hrrr", "gfs"].map(key =>
+  // Newest first. The next hours need no other run.
+  const used = key => zoomed ? airport.runs[key].slice(0, 1) : airport.runs[key];
+  const runs = key => !used(key).length ? "" : used(key).map(run => String(new Date(run * 1000).getUTCHours()).padStart(2, "0")).join(" and ")
+    + (used(key).length > 1 ? " UTC runs" : " UTC run");
+  for (const [id, on] of [["days", !zoomed], ["hours", zoomed]]) el(`span-${id}`).setAttribute("aria-pressed", on);
+  const models = shown.filter(key => key !== "observed");
+  el("runs").textContent = `Updated ${dayMinute(now)}. ${models.map(key =>
     runs(key) ? `${lines[key]} is from the ${runs(key)}.` : `${lines[key]} has no complete recent run.`).join(" ")}`;
   // HRRR ends before GFS, so both are added up to where the first one ends.
-  const ends = ["hrrr", "gfs"].flatMap(key => inRange(key).at(-1)?.ms ?? []), until = Math.min(end, ...ends);
+  const ends = models.flatMap(key => inRange(key).at(-1)?.ms ?? []), until = Math.min(end, ...ends);
   const total = key => inRange(key).filter(row => row.ms > now && row.ms <= until).reduce((sum, row) => sum + row.precip, 0);
-  el("legend").replaceChildren(...Object.keys(lines).map(key => {
+  el("legend").replaceChildren(...shown.map(key => {
     const span = make("span", key === "observed" ? "Observed" : !airport.runs[key].length ? `${lines[key]}: no recent run` : `${lines[key]}: ${inches(total(key))} over ${Math.round((until - now) / HOUR)} hours`);
     span.style.setProperty("--c", `var(--${key})`);
     return span;
@@ -1170,7 +1192,7 @@ function drawAirport() {
     ["Precipitation in each hour, inches", ["precip"], 0.05],
   ];
   el("charts").replaceChildren(...panels.flatMap(([title, fields, unit]) => {
-    const values = Object.keys(lines).flatMap(key => inRange(key).flatMap(row => fields.map(f => row[f]))).filter(v => v != null);
+    const values = shown.flatMap(key => inRange(key).flatMap(row => fields.map(f => row[f]))).filter(v => v != null);
     const isTemp = fields[0] === "temp";
     const low = isTemp ? Math.floor(Math.min(...values) / unit) * unit : 0;
     let high = Math.max(low + unit * 2, Math.ceil(Math.max(...values) / unit) * unit);
@@ -1184,16 +1206,19 @@ function drawAirport() {
         svgNode("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }, unit < 1 ? v.toFixed(gap < 0.1 ? 2 : 1) : v));
     }
     for (let ms = Math.ceil(start / HOUR) * HOUR; ms < end; ms += HOUR) {
+      if (zoomed && localHour(ms) % (width > 600 ? 1 : 3) === 0)
+        svg.append(svgNode("text", { x: x(ms), y: height - 6, "text-anchor": "middle" }, hourOnly(ms)));
       if (localHour(ms) === 0) svg.append(svgNode("line", { x1: x(ms), x2: x(ms), y1: 8, y2: height - 22, stroke: "var(--line)" }));
-      if (localHour(ms) === 12) svg.append(svgNode("text", { x: x(ms), y: height - 6, "text-anchor": "middle" }, format({ weekday: "short" })(ms) + (width > 600 ? " noon" : "")));
+      if (!zoomed && localHour(ms) === 12) svg.append(svgNode("text", { x: x(ms), y: height - 6, "text-anchor": "middle" }, format({ weekday: "short" })(ms) + (width > 600 ? " noon" : "")));
     }
     svg.append(svgNode("line", { x1: x(now), x2: x(now), y1: 8, y2: height - 22, stroke: "var(--ink)", "stroke-dasharray": "3 3" }),
       svgNode("text", { x: x(now) + 4, y: 18 }, "now"));
-    for (const key of ["gfs", "hrrr", "observed"]) for (const field of fields) {
+    for (const key of [...shown].reverse()) for (const field of fields) {
       let path = "", before = null;
       for (const row of inRange(key)) {
         // Gusts are only reported when there are some.
         const value = row[field];
+        if (field === "precip" && row.ms <= start) continue;
         if (value == null) { if (field === "gust" || (field === "precip" && key !== "observed")) before = null; continue; }
         if (field === "precip") path += `M${x(Math.max(start, row.ms - HOUR))},${y(value)}H${x(row.ms)}` + (before ? `M${x(row.ms - HOUR)},${y(before.precip)}V${y(value)}` : "");
         else if (row.ms >= start) path += `${before && row.ms - before.ms < 2.1 * HOUR ? "L" : "M"}${x(row.ms)},${y(value)}`;
@@ -1202,6 +1227,8 @@ function drawAirport() {
       svg.append(svgNode("path", { d: path || "M0,0", fill: "none", stroke: `var(--${key})`, "stroke-linejoin": "round",
         "stroke-linecap": "round", "stroke-width": field === "gust" ? 1.5 : 2, "stroke-dasharray": field === "gust" ? "4 4" : "none" }));
     }
+    if (zoomed) for (const row of inRange("hrrr")) if (row.ms >= start && fields[0] !== "precip")
+      svg.append(svgNode("circle", { cx: x(row.ms), cy: y(row[fields[0]]), r: 3, fill: "var(--hrrr)" }));
     const cursor = svgNode("line", { class: "cursor", x1: x(picked), x2: x(picked), y1: 8, y2: height - 22, stroke: "var(--quiet)" });
     svg.append(cursor);
     const point = event => {
@@ -1216,11 +1243,13 @@ function drawAirport() {
   }));
 
   const table = document.createElement("table"), heads = document.createElement("tr");
-  cells(heads, ["Time", ...Object.values(lines).flatMap(name => [`${name} temp`, "wind, mph", "1-h precip"])], "th");
+  cells(heads, ["Time", ...shown.flatMap(key => [`${lines[key]} temp`, "wind, mph", "1-h precip"])], "th");
   table.append(heads);
-  for (let ms = Math.ceil(start / HOUR / 3) * HOUR * 3; ms <= end; ms += 3 * HOUR)
-    table.append(cells(document.createElement("tr"), [dayHour(ms), ...Object.keys(lines).flatMap(key =>
+  const step = (zoomed ? 1 : 3) * HOUR;
+  for (let ms = Math.ceil(start / step) * step; ms <= end; ms += step)
+    table.append(cells(document.createElement("tr"), [dayHour(ms), ...shown.flatMap(key =>
       [degrees(at(key, ms)), wind(at(key, ms, "wind")), inches(at(key, ms, "precip")?.precip)])]));
+  document.querySelector("#values summary").textContent = `Show the numbers, every ${zoomed ? "hour" : "3 hours"}`;
   document.querySelector("#values div").replaceChildren(table);
 }
 addEventListener("resize", () => {
