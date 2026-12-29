@@ -11,7 +11,8 @@
         --line: light-dark(#bbb, #555); --on: light-dark(#111, #f2f2f2); --on-ink: light-dark(#fff, #111);
         --observed: var(--ink); --hrrr: light-dark(#257de0, #338ced); --gfs: light-dark(#f47230, #e76624);
         --rain: light-dark(#008a17, #0aac23); --snow: var(--hrrr); --graupel: #e24d8b; --ice: light-dark(#a87900, #d3a01d);
-        --temp: light-dark(#ec4647, #eb6263); --dew: light-dark(#6a4ce2, #9887ef) }
+        --temp: light-dark(#ec4647, #eb6263); --dew: light-dark(#6a4ce2, #9887ef);
+        --good: light-dark(#6a4ce2, #9887ef); --wet: light-dark(#0b8a80, #1aa89c); --dry: light-dark(#a8691c, #c98632) }
 :root[data-theme=light] { color-scheme: light }
 :root[data-theme=dark] { color-scheme: dark }
 * { box-sizing: border-box; min-width: 0 }
@@ -90,6 +91,14 @@ img { display: block; width: 100%; height: auto; background: #fff }
 .types td { background: color-mix(in srgb, var(--hrrr) var(--share, 0%), transparent) }
 .types small { display: block; font-size: 11px; color: var(--quiet) }
 .compare { margin: 8px 0 }
+#area-maps { display: grid; gap: 8px 24px; margin: 8px 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) }
+#area-maps h3 { font-size: 14px; margin: 0 }
+#area-maps .area { cursor: pointer }
+#scores #area-maps text { font-size: 24px; font-weight: 700; fill: var(--ink); text-anchor: middle }
+.scale { display: flex; align-items: center; gap: 8px; font-size: 14px }
+.scale i { flex: 0 1 180px; height: 12px; border: 1px solid var(--line) }
+#area-table th:first-child { padding: 2px 4px }
+#area-table button { width: 100%; padding: 4px 8px; font-size: 14px; text-align: left; border-color: transparent; text-decoration: underline }
 .types .right { font-weight: 700; outline: 2px solid var(--ink); outline-offset: -2px }
 @media (max-width: 600px) {
   header { padding: 6px 12px; gap: 6px }
@@ -171,8 +180,17 @@ img { display: block; width: 100%; height: auto; background: #fff }
 <section id="scores" hidden>
   <p id="score-times"></p>
   <p id="score-west">The West is everything from the coast to the eastern border of Colorado.</p>
-  <h2 id="each-title"></h2>
   <select id="each-measure" aria-label="Score to show"></select>
+  <div id="score-areas">
+    <h2 id="area-title"></h2>
+    <div class="scale"><span id="scale-low"></span><i id="scale-bar"></i><span id="scale-high"></span></div>
+    <div id="area-maps"></div>
+    <p id="area-best"></p>
+    <table id="area-table" class="types"></table>
+    <p id="area-note"></p>
+  </div>
+  <h2 id="each-title"></h2>
+  <button id="each-all">Back to the whole country</button>
   <div class="legend"><span style="--c: var(--hrrr)">HRRR</span><span style="--c: var(--gfs)">GFS</span></div>
   <div id="each-chart"></div>
   <div id="each-reading">
@@ -829,10 +847,91 @@ function drawScores() {
   el("score-types").hidden = amounts;
   el("score-mountains").hidden = state.place === "us";
   el("score-west").hidden = state.place !== "west";
+  drawAreas();
   drawEach();
   if (amounts) drawTotals(); else drawTypes();
   drawBands();
 }
+
+// The country is split into NOAA's climate regions, and the West into bands, for some of the lengths.
+const splitLength = () => scores.split_lengths.filter(length => length <= +el("fxx").value).at(-1) ?? scores.split_lengths[0];
+const splitNote = () => splitLength() === +el("fxx").value ? ""
+  : `These are only worked out for ${scores.split_lengths.slice(0, -1).join(", ")} and ${scores.split_lengths.at(-1)} hours. `;
+const hasAreas = () => state.place === "us" && scores[state.product === "accum" ? "amounts" : "types"][scores.map.areas[0].name];
+let area = null;
+const LEAST_TO_RANK = 50;
+const tint = (color, part) => `color-mix(in srgb, var(--${color}) ${Math.round(70 * part)}%, var(--bg))`;
+function drawAreas() {
+  el("score-areas").hidden = !hasAreas();
+  if (!hasAreas()) return;
+  const amounts = state.product === "accum", fxx = splitLength(), pick = measured[state.product];
+  const measures = eachMeasures(), [title, text] = measures[pick], total = amounts && !pick;
+  const of = (name, key) => {
+    const sums = scores[amounts ? "amounts" : "types"][name]?.[key]?.[fxx];
+    return total ? sums?.total[0] : amounts ? sums?.placement[pick - 1] : sums?.overlap[pick];
+  };
+  // Half as much as MRMS is as far off as twice as much.
+  const fill = value => total ? tint(value > 1 ? "wet" : "dry", Math.min(1, Math.abs(Math.log2(Math.max(value, 0.01))))) : tint("good", value);
+  const choose = name => { area = area === name ? null : name; drawAreas(); drawEach(); };
+  el("area-title").textContent = `${title} by region, ${fxx}-hour forecasts`;
+  el("scale-low").textContent = total ? "Half of MRMS" : `${text(0)}, worst`;
+  el("scale-high").textContent = total ? "Twice MRMS" : `${text(1)}, best`;
+  el("scale-bar").style.background = `linear-gradient(to right, ${total ? `${tint("dry", 1)}, var(--bg), ${tint("wet", 1)}` : `${tint("good", 0)}, ${tint("good", 1)}`})`;
+
+  const { width, height, areas } = scores.map;
+  el("area-maps").replaceChildren(...scored.map(key => {
+    const box = make("div"), svg = svgNode("svg", { viewBox: `-4 -4 ${width + 8} ${height + 8}`, role: "img",
+      "aria-label": `${names.source[key]}: ${title} in each region. The numbers are in the table below.` });
+    for (const { name, label, edge, states } of areas) {
+      const value = of(name, key)?.value, shape = svgNode("g", { class: "area" });
+      shape.append(svgNode("title", {}, `${label}: ${value == null ? "too little to judge" : text(value)}`),
+        svgNode("path", { d: states, style: `fill: ${value == null ? "var(--bg)" : fill(value)}; stroke: var(--quiet)`, "stroke-width": 0.5 }),
+        svgNode("path", { d: edge, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5 }));
+      shape.addEventListener("click", () => choose(name));
+      svg.append(shape);
+    }
+    // Drawn last, so that no neighbor covers them.
+    const chosen = areas.find(({ name }) => name === area);
+    if (chosen) svg.append(svgNode("path", { d: chosen.edge, fill: "none", stroke: "var(--ink)", "stroke-width": 5, "pointer-events": "none" }));
+    for (const { name, at: [x, y] } of areas)
+      svg.append(svgNode("text", { x, y: y + 8, "pointer-events": "none" }, text(of(name, key)?.value)));
+    box.append(make("h3", names.source[key]), svg);
+    return box;
+  }));
+
+  const far = value => total ? Math.abs(Math.log(Math.max(value, 1e-6))) : -value;
+  el("area-best").textContent = scored.map(key => {
+    const found = areas.filter(({ name }) => of(name, key)?.cases >= LEAST_TO_RANK).map(({ name, label }) => [label, of(name, key).value])
+      .sort((a, b) => far(a[1]) - far(b[1]));
+    if (found.length < 2) return "";
+    const [best, worst] = [found[0], found.at(-1)].map(([label, value]) => `${label} (${text(value)})`);
+    return `${names.source[key]}'s best region is ${best} and its worst is ${worst}.`;
+  }).filter(Boolean).map((text, i, all) => i < all.length - 1 ? text : `${text} That is among regions with at least ${LEAST_TO_RANK} cases.`).join(" ");
+
+  const table = el("area-table");
+  table.replaceChildren(cells(make("tr"), ["Region", ...scored.map(key => names.source[key]), amounts ? "Boxes" : "Cases"], "th"));
+  for (const { name, label } of areas) {
+    const line = make("tr"), head = make("th"), button = make("button", label), found = scored.map(key => of(name, key));
+    button.setAttribute("aria-pressed", name === area);
+    button.addEventListener("click", () => choose(name));
+    head.append(button);
+    line.append(head);
+    for (const score of found) {
+      const cell = make("td", text(score?.value));
+      if (score?.low != null) cell.append(make("small", spread(score, text)));
+      if (score?.better) cell.className = "right";
+      line.append(cell);
+    }
+    line.append(make("th", [...new Set(found.filter(Boolean).map(score => score.cases.toLocaleString("en-US")))].join(" / ")));
+    table.append(line);
+  }
+  el("area-note").textContent = splitNote() + "Pick a region to see its forecasts one by one below. A dash means too little to judge, under 20 cases. "
+    + (amounts ? `Boxes is how often MRMS had ${inch(scores.thresholds[total ? 0 : pick - 1])} or more in a box of about 15 miles. MRMS often misses snow in the mountains, so a model that looks too wet in the western regions may not be. `
+      : "Of all stations where the type was reported or forecast, this is the share where it was both. Cases is how many those were, HRRR first. Models have precipitation in many places where it is too light for a station to report, so this looks low for both. ")
+    + (total ? "" : "An outline marks a model that is better than the other by more than chance would explain. ")
+    + "The regions are NOAA's climate regions.";
+}
+el("each-all").addEventListener("click", () => { area = null; drawAreas(); drawEach(); });
 
 // One point for each forecast of the length picked at the top.
 let eachPicked;
@@ -844,14 +943,16 @@ function eachMeasures() {
     : ["Rain", "Snow", "Freezing rain", "Ice pellets"].map(type => [`${type} in the right places`, whole]);
 }
 function drawEach() {
-  const amounts = state.product === "accum", fxx = +el("fxx").value, { valids } = scores.each;
+  const inArea = hasAreas() && scores.map.areas.find(({ name }) => name === area);
+  const amounts = state.product === "accum", fxx = inArea ? splitLength() : +el("fxx").value, { valids } = scores.each;
   const measures = eachMeasures(), pick = measured[state.product], [title, text] = measures[pick];
-  const found = scores.each[amounts ? "amounts" : "types"][state.place] ?? {}, total = amounts && !pick;
+  const found = scores.each[amounts ? "amounts" : "types"][inArea ? area : state.place] ?? {}, total = amounts && !pick;
   const series = Object.fromEntries(scored.map(key => {
     const rows = found[key]?.[fxx] ?? (!amounts && fxx < 6 ? found[key]?.[6] : null) ?? [];
     return [key, valids.map((_, i) => rows[i]?.[pick] ?? null)];
   }));
-  el("each-title").textContent = `Each ${fxx}-hour forecast`;
+  el("each-title").textContent = `Each ${fxx}-hour forecast${inArea ? `, ${inArea.label}` : ""}`;
+  el("each-all").hidden = !inArea;
   el("each-measure").replaceChildren(...measures.map(([label], i) => new Option(label, i)));
   el("each-measure").value = pick;
   if (!valids.includes(eachPicked)) eachPicked = valids.at(-1);
@@ -918,7 +1019,7 @@ function drawEach() {
     + " Times with too little precipitation to judge are left out.";
 }
 let readEach = () => {};
-el("each-measure").addEventListener("change", event => { measured[state.product] = +event.target.value; drawEach(); });
+el("each-measure").addEventListener("change", event => { measured[state.product] = +event.target.value; drawAreas(); drawEach(); });
 for (const [id, by] of [["each-back", -1], ["each-next", 1]]) el(id).addEventListener("click", () => {
   const { valids } = scores.each;
   eachPicked = valids[valids.indexOf(eachPicked) + by] ?? eachPicked;
@@ -1000,15 +1101,13 @@ function drawTotals() {
     make("p", "Times is how many forecasts are added up. MRMS boxes is how often a box of about 15 miles got the amount, over all of them."));
 }
 
-// The West is split by height and by distance from the coast, for some of the lengths.
 let bandMeasure = { accum: 0, ptype: 0 };
 function drawBands() {
   const { bands } = scores, amounts = state.product === "accum", kind = amounts ? "amounts" : "types";
   const ready = state.place === "west" && scores[kind].west_height_0;
   el("score-bands").hidden = !ready;
   if (!ready) return;
-  const wanted = +el("fxx").value;
-  const fxx = bands.lengths.filter(length => length <= wanted).at(-1) ?? bands.lengths[0];
+  const fxx = splitLength();
   // Each measure has a label, where it is, how to write it, and what its cases are.
   const measures = amounts ? [["Total compared with MRMS", "total", 0, ratio => percent(wetter(ratio)), "Boxes"],
     ...scores.thresholds.map((limit, i) => [`Placement score, ${inch(limit)} or more`, "placement", i, share, "Boxes"])]
@@ -1043,8 +1142,7 @@ function drawBands() {
   el("band-tables").replaceChildren(
     draw("Terrain height", [["All of the West", "west"], ...labels(bands.height, "ft").map((label, j) => [label, `west_height_${j}`])]),
     draw("From the coast", labels(bands.coast, "miles").map((label, j) => [label, `west_coast_${j}`])));
-  el("band-note").textContent = (fxx === wanted ? "" : `These are only worked out for ${bands.lengths.slice(0, -1).join(", ")} and ${bands.lengths.at(-1)} hours. `)
-    + (!amounts ? name === "caught" ? "Reports is how often stations reported the type." : "Forecasts is how often each model had the type at a station, HRRR first."
+  el("band-note").textContent = splitNote() + (!amounts ? name === "caught" ? "Reports is how often stations reported the type." : "Forecasts is how often each model had the type at a station, HRRR first."
       : `Boxes is how often MRMS had ${name === "total" ? inch(scores.thresholds[0]) : inch(scores.thresholds[i])} or more in a box. MRMS often misses snow high in the mountains, so a model that looks too wet there may not be.`);
 }
 el("band-measure").addEventListener("change", () => { bandMeasure[state.product] = +el("band-measure").value; drawBands(); });

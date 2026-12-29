@@ -351,6 +351,14 @@ def test_bands_of_the_west_are_scored_apart(tmp_path, monkeypatch):
     assert "west_height_0" in summary["amounts"] and summary["each"]["amounts"].keys() == {"us"}
 
 
+def test_areas_are_added_up_and_have_single_forecasts(tmp_path):
+    rows = [{**record("hrrr", 0), "region": region} for region in ("us", "area_south")]
+    summary = summarize(tmp_path, rows)
+    assert summary["amounts"]["area_south"] == summary["amounts"]["us"]
+    assert summary["each"]["amounts"]["area_south"] == summary["each"]["amounts"]["us"]
+    assert {area["name"] for area in summary["map"]["areas"]} == set(scores.areas.NAMES)
+
+
 def test_a_missing_ground_height_leaves_the_other_scores(tmp_path, monkeypatch):
     def missing(data):
         raise FileNotFoundError("no ground")
@@ -361,5 +369,5 @@ def test_a_missing_ground_height_leaves_the_other_scores(tmp_path, monkeypatch):
     monkeypatch.setattr(scores.models, "read_accum", lambda *args: (lats, lons, zeros))
     monkeypatch.setattr(scores.mrms, "read_accum", lambda *args: (lats[:, 0], lons[0], zeros))
     records, problems = scores._score("hrrr", VALID, [("amounts", 6)], tmp_path)
-    assert [row["region"] for row in records] == list(scores.REGIONS)
+    assert [row["region"] for row in records] == [*scores.REGIONS, *scores.areas.NAMES]
     assert len(problems) == 1 and "no ground" in problems[0]
