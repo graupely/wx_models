@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from pathlib import Path
 
-from wx_models import scores
+from wx_models import scores, wind
 from wx_models.clock import MOUNTAIN
 from wx_models.files import save
 
@@ -57,6 +57,7 @@ def _write_page(
 
     # The newest, in case another airport was charted before.
     series = max(output.glob("series_*.json"), key=lambda path: path.stat().st_mtime, default=None)
+    winds = series and wind.summary_path(output, series.stem.removeprefix("series_"))
     text = (files("wx_models") / "viewer.html").read_text(encoding="utf-8")
     for name, value in {
         "__PLOTS__": plots,
@@ -65,6 +66,7 @@ def _write_page(
         "__PROFILES__": profiles or {},
         "__FORECAST__": _read_json(output / "forecast.json"),
         "__SERIES__": series and _read_json(series),
+        "__WINDS__": winds and _read_json(winds),
         "__SCORES__": scores.summarize(output / scores.FILE),
         "__CARDS__": scores.cards(output / scores.MAPS_FILE),
     }.items():

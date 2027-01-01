@@ -113,6 +113,10 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
   the airport that is closest in height. GFS values are from its 13 km file, except gusts, which
   only the 0.25 degree file has. A gauge without a heater can miss snow until it melts. Its zoom to the
   next 12 hours has only the newest HRRR run.
+- **Winds over many days** at the airport are 7 to 12-hour forecasts, which cover each hour once, against the
+  report closest to the hour, for 30 days and up to a year. Each refresh adds the hours since the last one, up to
+  4 days back. The same is worked out for the other 3 grid points around the airport. Model winds are rounded like
+  the reports, and under 3 knots they count as calm.
 - **Profiles at stations** are 6 and 12-hour forecasts, shown on the Analysis type map every 3
   hours. GFS has none for 03, 09, 15 and 21 UTC, so its 9 and 15-hour ones are used and labelled. They are for stations that reported a type HRRR or GFS did not have, for those between
   -3 and 3 °C where both were right, and for the airport. Dry stations where a model had
@@ -154,6 +158,7 @@ wx-models download --run 2026-12-22T00 2026-12-22T06 --fxx 1 3
 - `areas.py`: split the country into climate regions
 - `scores.py`: score every forecast, and add up the scores over many days
 - `station.py`: forecasts and reports at one airport
+- `wind.py`: forecast winds against an airport's reports, over many days
 - `plot.py`, `view.py`, `viewer.html`: maps, and the page to browse them
 - `refresh.py`, `clock.py`: which maps to keep up to date, and Mountain time
 

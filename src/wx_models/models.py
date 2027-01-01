@@ -232,6 +232,14 @@ def download_point(model: str, valid: datetime, fxx: int, data: Path) -> list[Pa
     ]
 
 
+def download_wind(model: str, valid: datetime, fxx: int, data: Path) -> Path:
+    """Download the wind at 10 m, from the same grid as for charts at one place."""
+    _, url, fields = _point_files(model, fxx)[0]
+    winds = [field for field in fields if "GRD:10 m" in field]
+    url = url.format(run=valid - timedelta(hours=fxx), fxx=fxx)
+    return _download(url, winds, _path(data, model, valid, fxx, "wind"))
+
+
 def _profile_files(model: str) -> list[tuple[str, str, list[int]]]:
     """List the product, address and pressure levels of the files that profiles need."""
     url = MODELS[model].url

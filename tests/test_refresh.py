@@ -70,6 +70,7 @@ def no_downloads(monkeypatch):
     monkeypatch.setattr(module.asos, "download", lambda *args: None)
     monkeypatch.setattr(module.satellite, "download", lambda *args: None)
     monkeypatch.setattr(module.station, "save_series", lambda *args: None)
+    monkeypatch.setattr(module.wind, "update", lambda *args: None)
     monkeypatch.setattr(module.scores, "update", lambda *args, **options: True)
     monkeypatch.setattr(module.profiles, "make", lambda valid, fxx, data, output, *args: module.save(
         module.profiles.path_for(output, valid, fxx),

@@ -74,7 +74,10 @@ def test_page_charts_the_airport_updated_last(tmp_path):
         path = tmp_path / f"series_{station}.json"
         path.write_text(json.dumps({"station": station}))
         os.utime(path, (1000 - age, 1000 - age))
-    assert 'const airport = {"station":"KLMO"};' in build_page(tmp_path).read_text()
+    (tmp_path / "wind_KLMO.json").write_text('{"lengths":[7,12]}')
+    text = build_page(tmp_path).read_text()
+    assert 'const airport = {"station":"KLMO"};' in text
+    assert 'const winds = {"lengths":[7,12]};' in text
 
 
 def test_same_images_are_packed_once():

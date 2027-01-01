@@ -11,7 +11,19 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from wx_models import asos, balloons, clock, models, mrms, profiles, satellite, scores, station, wpc
+from wx_models import (
+    asos,
+    balloons,
+    clock,
+    models,
+    mrms,
+    profiles,
+    satellite,
+    scores,
+    station,
+    wind,
+    wpc,
+)
 from wx_models.files import save
 from wx_models.view import OVERLAYS, PLOT_NAME
 
@@ -173,6 +185,7 @@ def refresh(data: Path, output: Path, airport: str, now: datetime | None = None)
     done.append(scores.update(main, data, output / scores.FILE))
     done.append(scores.update(pairs, data, output / scores.MAPS_FILE, for_maps=True))
     done.append(refresh_chart(data, output, airport, now))
+    done.append(_try(partial(wind.update, airport, now, data, output)))
     times = sorted({valid for valid, _ in pairs})
     done += [_make_profiles(valid, data, output, airport) for valid in times]
 

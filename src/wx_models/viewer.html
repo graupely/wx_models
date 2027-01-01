@@ -66,6 +66,10 @@ img { display: block; width: 100%; height: auto; background: #fff }
 #each-reading span { min-width: 250px }
 #airport, #scores { padding: 12px 16px 32px; max-width: 1100px }
 #span { margin-top: 12px }
+#winds { border-top: 1px solid var(--line); margin-top: 24px }
+#wind-days { margin-top: 8px }
+#roses { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 720px; text-align: center; font-size: 14px }
+#wind-points .used { font-weight: 700 }
 #airport h1 { font-size: 22px; line-height: 1.2; margin: 0 }
 #airport h2, #scores h2 { font-size: 16px; margin: 20px 0 0 }
 #airport p, #scores p { margin: 6px 0; font-size: 14px }
@@ -237,11 +241,35 @@ img { display: block; width: 100%; height: auto; background: #fff }
   </fieldset>
   <p id="runs"></p>
   <div id="legend" class="legend"></div>
-  <div id="reading" aria-live="polite"></div>
-  <div id="charts"></div>
+  <div>
+    <div id="reading" aria-live="polite"></div>
+    <div id="charts"></div>
+  </div>
   <p>The model values are for the nearest grid point at about the airport's height. The airport's gauge can miss snow as it falls and
   record it later, when it melts.</p>
   <details id="values" class="numbers"><summary></summary><div></div></details>
+  <div id="winds" hidden>
+    <h2>Winds over many days</h2>
+    <fieldset id="wind-days" aria-label="Days to average">
+      <button id="wind-30">Last 30 days</button>
+      <button id="wind-365">Last 12 months</button>
+    </fieldset>
+    <p id="wind-about"></p>
+    <p id="wind-result"></p>
+    <div class="legend" id="wind-legend"></div>
+    <h2>Average wind speed by time of day, mph</h2>
+    <div id="wind-hours"></div>
+    <p>The arrows point where the average wind blows to. They are faint where the direction changes so much from day to day that
+    the average means little.</p>
+    <h2>Where the wind comes from</h2>
+    <div id="roses"></div>
+    <p>The longer a petal, the more often the wind comes from that direction. All three have the same scale.</p>
+    <h2>Grid points around the airport</h2>
+    <p id="wind-points-result"></p>
+    <div class="numbers"><div><table id="wind-points"></table></div></div>
+    <p>The point in bold is the one in the charts. Speed is its average in mph. Miss is how many mph the speed was off on average,
+    too high or too low. Direction is the share of hours within 45° of the airport's, when it reported at least 6 mph.</p>
+  </div>
 </section>
 <script>
 {
@@ -251,6 +279,7 @@ const bundles = __BUNDLES__;
 const profileFiles = __PROFILES__;
 const forecast = __FORECAST__;
 const airport = __SERIES__;
+const winds = __WINDS__;
 const scores = __SCORES__;
 const cards = __CARDS__;
 const names = {
@@ -499,7 +528,7 @@ function show() {
     el(`${id}-back`).disabled = el(id).selectedIndex <= 0;
     el(`${id}-next`).disabled = el(id).selectedIndex === el(id).length - 1;
   }
-  if (atAirport) { drawAirport(); return; }
+  if (atAirport) { drawAirport(); drawWinds(); return; }
   if (atScores) { drawScores(); return; }
 
   el("status").textContent = describe();
@@ -1350,8 +1379,101 @@ function drawAirport() {
   document.querySelector("#values summary").textContent = `Show the numbers, every ${zoomed ? "hour" : "3 hours"}`;
   document.querySelector("#values div").replaceChildren(table);
 }
+
+// How the forecast winds compare with the airport's reports, over many days.
+let windDays = memory.get("windDays") === 365 ? 365 : 30;
+for (const days of [30, 365]) el(`wind-${days}`).addEventListener("click", () => {
+  windDays = days;
+  memory.set("windDays", days);
+  drawWinds();
+});
+function drawWinds() {
+  const all = winds?.periods[windDays] ?? winds?.periods[30];
+  el("winds").hidden = !all;
+  if (!all) return;
+  const keys = Object.keys(lines), models = ["hrrr", "gfs"], mph = value => value.toFixed(1);
+  const percent = share => `${Math.round(share * 100)}%`;
+  for (const days of [30, 365]) el(`wind-${days}`).setAttribute("aria-pressed", days === windDays);
+  el("wind-about").textContent = `${all.hours.toLocaleString("en-US")} hours since ${format({ month: "short", day: "numeric", year: "numeric" })(all.since * 1000)}, `
+    + `from forecasts ${winds.lengths.join(" to ")} hours ahead. Winds under 3.5 mph count as calm for the models too, as the airport reports them so.`;
+  el("wind-result").textContent = `The airport averaged ${mph(all.observed.mean)} mph. ${models.map(key =>
+    `${lines[key]} averaged ${mph(all[key].mean)}`).join(" and ")}.${all.compared ? ` When the airport reported at least 6 mph, the direction was right within 45° in ${models.map(key =>
+    `${percent(all[key].points[0].right)} of hours for ${lines[key]}`).join(" and ")}.` : ""}`;
+  el("wind-legend").replaceChildren(...keys.map(key => {
+    const span = make("span", lines[key]);
+    span.style.setProperty("--c", `var(--${key})`);
+    return span;
+  }));
+
+  const width = el("wind-hours").clientWidth, left = 34, height = 240, floor = 150;
+  const top = Math.max(4, Math.ceil(Math.max(...keys.flatMap(key => all[key].by_hour.map(hour => hour?.[0] ?? 0))) / 2) * 2);
+  const x = hour => left + 8 + hour / 23 * (width - left - 20), y = speed => 8 + (1 - speed / top) * (floor - 8);
+  const svg = svgNode("svg", { height, role: "img", "aria-label": "Average wind speed and direction by time of day" });
+  for (let speed = 0; speed <= top; speed += top > 8 ? 4 : 2) svg.append(
+    svgNode("line", { x1: left, x2: width, y1: y(speed), y2: y(speed), stroke: "var(--grid)" }),
+    svgNode("text", { x: left - 6, y: y(speed) + 4, "text-anchor": "end" }, speed));
+  const clock = hour => `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`;
+  for (let hour = 0; hour < 24; hour += 6) svg.append(svgNode("text", { x: x(hour), y: floor + 18, "text-anchor": hour ? "middle" : "start" }, clock(hour)));
+  keys.forEach((key, row) => {
+    let path = "";
+    all[key].by_hour.forEach((hour, i) => { if (hour) path += `${path && all[key].by_hour[i - 1] ? "L" : "M"}${x(i)},${y(hour[0])}`; });
+    svg.append(svgNode("path", { d: path, fill: "none", stroke: `var(--${key})`, "stroke-width": 2, "stroke-linejoin": "round" }));
+    all[key].by_hour.forEach((hour, i) => {
+      if (!hour || i % (width > 600 ? 1 : 2)) return;
+      svg.append(svgNode("path", { d: "M0,7V-7M-4,-2L0,-7L4,-2", fill: "none", stroke: `var(--${key})`, "stroke-width": 2,
+        opacity: hour[2] < 0.25 ? 0.3 : 1, transform: `translate(${x(i)},${floor + 36 + row * 20}) rotate(${hour[1] + 180})` }));
+    });
+  });
+  const cursor = svgNode("line", { y1: 8, y2: floor, stroke: "var(--quiet)", visibility: "hidden" });
+  svg.append(cursor);
+  const reading = make("p", "Tap or point at the chart for the numbers.");
+  const point = event => {
+    const hour = Math.round(Math.min(23, Math.max(0, (event.clientX - svg.getBoundingClientRect().left - left - 8) / (width - left - 20) * 23)));
+    for (const end of ["x1", "x2"]) cursor.setAttribute(end, x(hour));
+    cursor.setAttribute("visibility", "visible");
+    reading.textContent = `${clock(hour)}: ${keys.map(key => {
+      const value = all[key].by_hour[hour];
+      return `${lines[key]} ${value ? `${mph(value[0])} mph from ${compass(value[1])}` : "–"}`;
+    }).join(", ")}.`;
+  };
+  svg.addEventListener("pointermove", point);
+  svg.addEventListener("pointerdown", point);
+  el("wind-hours").replaceChildren(reading, svg);
+
+  const most = Math.max(...keys.flatMap(key => all[key].from));
+  el("roses").replaceChildren(...keys.map(key => {
+    const box = make("div"), rose = svgNode("svg", { viewBox: "-100 -100 200 200", role: "img",
+      "aria-label": `${lines[key]}: ${all[key].from.map((share, i) => `${i * 30}° ${percent(share)}`).join(", ")}` });
+    for (const part of [0.5, 1]) rose.append(svgNode("circle", { r: 78 * part, fill: "none", stroke: "var(--grid)" }));
+    [["N", 0, -84], ["E", 90, 5], ["S", 0, 95], ["W", -90, 5]].forEach(([name, cx, cy]) =>
+      rose.append(svgNode("text", { x: cx, y: cy, "text-anchor": "middle" }, name)));
+    all[key].from.forEach((share, i) => {
+      const r = 78 * share / most, at = turn => [r * Math.sin(turn * Math.PI / 180), -r * Math.cos(turn * Math.PI / 180)].map(n => n.toFixed(1));
+      const petal = svgNode("path", { d: `M0,0L${at(i * 30 - 13)}A${r.toFixed(1)},${r.toFixed(1)} 0 0 1 ${at(i * 30 + 13)}Z`, fill: `var(--${key})` });
+      petal.append(svgNode("title", {}, `From ${i * 30 || 360}°: ${percent(share)} of hours`));
+      rose.append(petal);
+    });
+    box.append(make("div", lines[key]), rose, make("div", `Calm ${percent(all[key].calm)}`));
+    return box;
+  }));
+
+  const table = el("wind-points");
+  table.replaceChildren(cells(document.createElement("tr"), ["Point", "Ground", "Speed", "Miss", "Direction"], "th"));
+  for (const key of models) winds.points[key].forEach((place, i) => {
+    const score = all[key].points[i];
+    const row = cells(document.createElement("tr"), [`${lines[key]}, ${mph(place.km / 1.609)} mi ${compass(place.toward)}`,
+      `${Math.round(place.height * 3.28084).toLocaleString("en-US")} ft`, mph(score.mean), mph(score.miss), score.right == null ? "–" : percent(score.right)]);
+    if (!i) row.className = "used";
+    table.append(row);
+  });
+  const gain = key => {
+    const [used, ...others] = all[key].points, best = Math.min(...others.map(other => other.miss));
+    return best < used.miss ? `the best other ${lines[key]} point has an average miss ${mph(used.miss - best)} mph smaller` : `no other ${lines[key]} point has a smaller average miss`;
+  };
+  el("wind-points-result").textContent = `The airport's ground is at ${Math.round(airport.place[2] * 3.28084).toLocaleString("en-US")} ft. Of the 4 points around it, ${models.map(gain).join(", and ")}.`;
+}
 addEventListener("resize", () => {
-  if (state.view === "airport") drawAirport();
+  if (state.view === "airport") { drawAirport(); drawWinds(); }
   if (state.view === "scores") drawScores();
   // Phones also call it a resize when their address bar hides.
   if (el("profile")?.querySelector(".pair") && innerWidth !== shownWidth) show();
